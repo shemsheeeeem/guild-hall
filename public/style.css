@@ -288,3 +288,26 @@ select { font: 15px var(--sans); color: var(--sand); background: var(--ink); bor
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M1 3h2v2H1zM3 2h1v4H3zM4 1h1v6H4zM5 2h1v1h1v2H6v1H5z'/%3E%3C/svg%3E") center / 14px 14px no-repeat; }
 .mute[aria-pressed="true"] i { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M1 3h2v2H1zM3 2h1v4H3zM4 1h1v6H4zM6 1h1v1H6zM7 2h1v1H7zM5 3h1v1H5zM6 4h1v1H6zM7 5h1v1H7zM6 6h1v1H6z'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 8' shape-rendering='crispEdges'%3E%3Cpath d='M1 3h2v2H1zM3 2h1v4H3zM4 1h1v6H4zM6 1h1v1H6zM7 2h1v1H7zM5 3h1v1H5zM6 4h1v1H6zM7 5h1v1H7zM6 6h1v1H6z'/%3E%3C/svg%3E") center / 14px 14px no-repeat; }
+
+/* ── recruiting ───────────────────────────────────────── */
+.tag.cursor { background: var(--ink); color: var(--cyan); box-shadow: inset 0 0 0 1px var(--cyan); }
+.engine.cursor { background: var(--ink); color: var(--cyan); }
+.pill.summon { background: var(--mauve); color: #fff; }
+.pdot.summon { background: var(--mauve); }
+.party .st i.summon { background: var(--mauve); }
+.btn.danger { background: var(--red); color: #fff; box-shadow: inset -3px -3px 0 var(--crimson), inset 3px 3px 0 var(--pink), 0 0 0 3px var(--night); }
+.btn.danger:hover { background: var(--pink); color: var(--night); }
+.btn.ghost.danger { background: var(--ink); color: var(--pink); box-shadow: inset -3px -3px 0 var(--night), inset 3px 3px 0 var(--navy), 0 0 0 3px var(--night); }
+#dismissWrap { margin-top: 14px; }
+.rc-help { font: 15px/1.5 var(--pix); margin: 0 0 14px; }
+.rc-top { display: flex; gap: 16px; align-items: flex-start; }
+.rc-fields { flex: 1; min-width: 0; }
+.rc-fields .field:first-child { margin-top: 0; }
+.rc-frame { width: 96px; height: 120px; flex: none; background: var(--navy); box-shadow: inset 0 0 0 3px var(--night), inset 0 0 0 6px var(--amber), inset 0 -30px 0 var(--woodD); display: grid; place-items: center; }
+#rcFace { width: 72px; height: 90px; image-rendering: pixelated; }
+.rc-note { font: 14px/1.45 var(--pix); color: var(--steel); margin: 0 0 8px; min-height: 2.9em; }
+.rc-title { font: 9px/1.6 var(--pixel); color: var(--amber); margin: 0 0 4px; }
+.modal-box input, .modal-box select { font: 16px var(--pix); }
+.modal-box input:focus, .modal-box select:focus { outline: none; box-shadow: inset 0 0 0 2px var(--amber); }
+.modal-box select option:disabled { color: var(--slate); }
+@media (max-width: 480px) { .rc-top { flex-direction: column; align-items: center; } .rc-fields { width: 100%; } }

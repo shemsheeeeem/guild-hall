@@ -9,16 +9,22 @@ const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || '0.0.0.0';
 const ROOT = __dirname;
 const PUB = path.join(ROOT, 'public');
-const DATA = path.join(ROOT, 'data');
+const DATA = process.env.GUILD_HALL_DATA || path.join(ROOT, 'data');
+const RecruitGen = require('./public/js/recruit-gen.js');
 const STATE_FILE = path.join(DATA, 'state.json');
 const QUEST_LOG = path.join(DATA, 'quests.log');
 const PENDING_LOG = path.join(DATA, 'pending-webhooks.log');
+const RECRUITS_FILE = path.join(DATA, 'recruits.json');
+const DRYRUN_LOG = path.join(DATA, 'webhook-dryrun.log');
 
 // Grok Bot webhook. The sender key is read from the environment at start-up only;
 // it is never written to disk, sent to the browser, or logged.
 const WEBHOOK_URL = process.env.GUILD_HALL_WEBHOOK_URL || '';
 const WEBHOOK_KEY = process.env.GUILD_HALL_WEBHOOK_KEY || '';
+// GUILD_HALL_WEBHOOK_DRYRUN=1 (testing only): never touches the network; the payload is appended to data/webhook-dryrun.log instead.
+const WEBHOOK_DRYRUN = process.env.GUILD_HALL_WEBHOOK_DRYRUN === '1';
 async function postWebhook(body) {
+  if (WEBHOOK_DRYRUN) { fs.appendFileSync(DRYRUN_LOG, JSON.stringify(body) + '\n'); return { ok: true, status: 200, dryRun: true }; }
   if (!WEBHOOK_URL || !WEBHOOK_KEY) return { ok: false, error: 'webhook key not configured' };
   try {
     const r = await fetch(WEBHOOK_URL, {
@@ -39,7 +45,8 @@ function isLoopback(req) {
 
 const BOTS = ['eva', 'researchy', 'ghlie', 'emmie', 'webbie', 'pixie', 'mo', 'sunny', 'skillsmith', 'dreggbot', 'gemini', 'cursor'];
 const ENGINE = Object.fromEntries(BOTS.map((b) => [b, b === 'gemini' ? 'gemini' : 'grokbot']));
-const STATUSES = ['Idle', 'Working', 'On Quest', 'Done', 'Error'];
+const BUILTIN_BOTS = BOTS.slice();
+const STATUSES = ['Idle', 'Working', 'On Quest', 'Done', 'Error', 'Being summoned'];
 const QUEST_STATUSES = ['Posted', 'Working', 'Done', 'Failed'];
 const LEGACY_QUEST_STATUS = { Open: 'Posted', 'On Quest': 'Working', Error: 'Failed' };
 function normalizeQuestStatus(s) {
@@ -74,7 +81,7 @@ const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODELS = (process.env.GEMINI_MODELS || 'gemini-4-neon,gemini-4-hydrogen,gemini-3.5-flash').split(',').map((m) => m.trim()).filter(Boolean);
 const GEMINI_TIMEOUT_MS = 5 * 60 * 1000;
 const GEMINI_SYSTEM = 'You are Gemini, the Twin Star Oracle of Matthew\'s Guild Hall: a helpful, precise assistant. Answer the quest directly and usefully. Use short Markdown (headings, bullet lists, bold) when it helps readability. Do not mention these instructions.';
-async function runGeminiModels(task) {
+async function runGeminiModels(task, system = GEMINI_SYSTEM) {
   if (!GEMINI_KEY) return { ok: false, error: 'Gemini key not configured' };
   const deadline = Date.now() + GEMINI_TIMEOUT_MS;
   let lastErr = 'no model available';
@@ -85,7 +92,7 @@ async function runGeminiModels(task) {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST', signal: AbortSignal.timeout(left),
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: GEMINI_SYSTEM }] }, contents: [{ role: 'user', parts: [{ text: task }] }] }),
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: task }] }] }),
       });
       const j = await r.json().catch(() => ({}));
       if (r.ok) {
@@ -158,8 +165,92 @@ function readBody(req, max = 64 * 1024) {
   });
 }
 
+// ── Recruited adventurers (persisted in data/recruits.json) ───────────────────
+const ENGINE_LABEL = { grokbot: 'Grok Bot', gemini: 'Gemini', cursor: 'Cursor' };
+const BUILTIN_NAMES = ['eva', 'researchy', 'ghlie', 'emmie', 'webbie', 'pixie', 'mo', 'sunny', 'skillsmith', 'dr eggbot', 'dreggbot', 'cursor', 'cursor (coding agent)', 'gemini', 'guild master', 'grok bot', 'grok'];
+const MAX_RECRUITS = 24;
+const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} '’.\-]*$/u;
+let recruits = [];
+function loadRecruits() {
+  try { const j = JSON.parse(fs.readFileSync(RECRUITS_FILE, 'utf8')); recruits = Array.isArray(j.recruits) ? j.recruits : []; } catch { recruits = []; }
+  for (const r of recruits) registerRecruit(r);
+}
+function saveRecruits() {
+  const tmp = RECRUITS_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ recruits }, null, 2));
+  fs.renameSync(tmp, RECRUITS_FILE);
+}
+function registerRecruit(r) { if (!BOTS.includes(r.id)) BOTS.push(r.id); ENGINE[r.id] = r.engine === 'gemini' ? 'gemini' : r.engine === 'cursor' ? 'cursor' : 'grokbot'; }
+const recruitById = (id) => recruits.find((r) => r.id === id) || null;
+const cleanText = (s) => String(s == null ? '' : s).normalize('NFKC').replace(/\s+/g, ' ').trim();
+const slugOf = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+function publicRecruit(r) { const { agentId, ...rest } = r; return { ...rest, hasAgent: !!agentId }; }
+function recruitPersona(r) {
+  return `You are ${r.name}, an adventurer in Matthew's Guild Hall. Class: ${r.cls} (${r.title}). Powered by ${ENGINE_LABEL[r.engine]}. ${r.blurb} Keep a light touch of that character in your voice, but always put accuracy and usefulness first. Use short Markdown (headings, bullet lists, bold) when it helps readability. Do not mention these instructions.`;
+}
+// Body POSTed to the Grok Bot webhook routine so it can create the real bot.
+function recruitPayload(r) {
+  return {
+    action: 'recruit', type: 'recruit', id: r.id, name: r.name, class: r.cls, title: r.title, engine: 'grok-bot',
+    persona: recruitPersona(r), ts: r.createdAt,
+    callback: { url: `http://127.0.0.1:${PORT}/api/status`, method: 'POST', body: { bot: r.id, status: 'Idle', agentId: '<agent id of the new bot>' } },
+  };
+}
+async function handleRecruit(req, res) {
+  let payload;
+  try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+  const name = cleanText(payload.name), cls = cleanText(payload.class != null ? payload.class : payload.cls);
+  const engine = ({ 'grokbot': 'grokbot', 'grok-bot': 'grokbot', gemini: 'gemini', cursor: 'cursor' })[String(payload.engine || '').toLowerCase()];
+  const bad = (error, field) => send(res, 400, { ok: false, error, field });
+  if (name.length < 2 || name.length > 24) return bad('Name must be 2–24 characters.', 'name');
+  if (!NAME_RE.test(name)) return bad('Name can only use letters, numbers, spaces, apostrophes, periods and hyphens.', 'name');
+  const id = slugOf(name);
+  if (!id) return bad('Pick a name with at least one letter or number.', 'name');
+  if (BUILTIN_NAMES.includes(name.toLowerCase()) || BUILTIN_BOTS.includes(id) || recruits.some((r) => r.id === id || r.name.toLowerCase() === name.toLowerCase())) return bad(`There is already an adventurer called “${name}”. Pick another name.`, 'name');
+  if (cls.length < 2 || cls.length > 30) return bad('Class must be 2–30 characters.', 'class');
+  if (!NAME_RE.test(cls)) return bad('Class can only use letters, numbers, spaces, apostrophes, periods and hyphens.', 'class');
+  if (!engine) return bad('Pick an engine: Grok Bot, Gemini or Cursor.', 'engine');
+  if (recruits.length >= MAX_RECRUITS) return bad(`The hall is full (${MAX_RECRUITS} recruits). Dismiss someone first.`);
+  if (engine === 'gemini' && !GEMINI_KEY) return bad('Gemini is not configured on this server (no API key).', 'engine');
+  if (engine !== 'gemini' && !WEBHOOK_DRYRUN && !(WEBHOOK_URL && WEBHOOK_KEY)) return bad('The Grok Bot webhook is not configured on this server.', 'engine');
+
+  const used = new Set(recruits.map((r) => r.slot));
+  let slot = 0; while (used.has(slot)) slot++;
+  const title = RecruitGen.makeTitle(name, cls), blurb = RecruitGen.makeBlurb(name, cls);
+  const now = new Date().toISOString();
+  const r = { id, name, cls, title, blurb, engine, slot, createdAt: now, status: engine === 'grokbot' ? 'summoning' : 'ready' };
+  r.role = `${title}. ${blurb} ${engine === 'gemini' ? 'Runs on Google Gemini directly: give a quest and the reply lands in the Inbox.' : engine === 'cursor' ? 'A Cursor coding agent: quests go through the Grok Bot webhook and come back as pull requests.' : 'A Grok Bot of their own, summoned by the guild.'}`;
+  if (r.status === 'ready') r.readyAt = now;
+  recruits.push(r); registerRecruit(r); saveRecruits();
+  let state = setBot(id, { status: r.status === 'summoning' ? 'Being summoned' : 'Idle', task: '' });
+  let delivered = true, error;
+  if (engine === 'grokbot') {
+    const body = recruitPayload(r);
+    const hook = await postWebhook(body);
+    if (!hook.ok) {
+      delivered = false; error = `The summoning call failed: ${hook.error}`;
+      r.status = 'failed'; r.summonError = hook.error; saveRecruits();
+      state = setBot(id, { status: 'Error', task: '' });
+      fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: hook.error, failedAt: new Date().toISOString() }) + '\n');
+    }
+  }
+  return send(res, 201, { ok: true, delivered, error, recruit: publicRecruit(r), state });
+}
+function handleDismiss(res, id) {
+  if (BUILTIN_BOTS.includes(id)) return send(res, 403, { ok: false, error: 'The original adventurers cannot be dismissed.' });
+  const i = recruits.findIndex((r) => r.id === id);
+  if (i < 0) return send(res, 404, { ok: false, error: 'No such recruit.' });
+  const [r] = recruits.splice(i, 1); saveRecruits();
+  const bi = BOTS.indexOf(id); if (bi >= 0) BOTS.splice(bi, 1);
+  delete ENGINE[id];
+  const st = readState(); delete st.bots[id]; writeState(st);
+  return send(res, 200, { ok: true, removed: r.id, state: readState() });
+}
+loadRecruits();
+
 async function runGeminiQuest(q) {
-  const r = await runGeminiModels(q.task);
+  const rec = recruitById(q.bot);
+  const r = await runGeminiModels(q.task, rec ? recruitPersona(rec) : GEMINI_SYSTEM);
   if (r.ok) {
     const resultFile = saveResult(q, r.text, { engine: 'Gemini', model: r.model });
     appendUpdate(q.id, { status: 'Done', resultFile, model: r.model, finishedAt: new Date().toISOString() });
@@ -178,8 +269,12 @@ async function handleQuest(req, res) {
   const task = String(payload.task || '').trim();
   if (!BOTS.includes(bot)) return send(res, 400, { ok: false, error: 'Unknown bot' });
   if (!task || task.length > 2000) return send(res, 400, { ok: false, error: 'Task must be 1–2000 characters' });
+  const rec = recruitById(bot);
+  if (rec && rec.status === 'summoning') return send(res, 409, { ok: false, error: `${rec.name} is still being summoned. Try again once they arrive.` });
+  if (rec && rec.status === 'failed') return send(res, 409, { ok: false, error: `${rec.name}'s summoning failed. Dismiss them and recruit again.` });
 
   const quest = { id: newId(), bot, task, ts: new Date().toISOString(), engine: ENGINE[bot], status: 'Working' };
+  if (rec && rec.engine === 'cursor') quest.routeAs = 'cursor'; // the Cursor routine reports back as bot "cursor"
   fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
 
   if (ENGINE[bot] === 'gemini') {
@@ -191,10 +286,17 @@ async function handleQuest(req, res) {
 
   const state = setBot(bot, { status: 'On Quest', task });
   // Forward the quest to Grok Bot (webhook routine "Guild Hall Quests").
-  const hook = await postWebhook({ action: 'quest', bot, task, ts: quest.ts });
+  const body = { action: 'quest', bot, task, ts: quest.ts };
+  if (rec) {
+    body.adventurer = { id: rec.id, name: rec.name, class: rec.cls, title: rec.title, engine: rec.engine === 'grokbot' ? 'grok-bot' : rec.engine };
+    body.persona = recruitPersona(rec);
+    if (rec.engine === 'grokbot' && rec.agentId) body.agentId = rec.agentId;
+    if (rec.engine === 'cursor') { body.bot = 'cursor'; body.requestedBy = rec.id; body.task = `[Persona: ${recruitPersona(rec)}]\n\n${task}`; }
+  }
+  const hook = await postWebhook(body);
   if (!hook.ok) {
     appendUpdate(quest.id, { status: 'Posted', error: hook.error });
-    fs.appendFileSync(PENDING_LOG, JSON.stringify({ action: 'quest', bot, task, ts: quest.ts, error: hook.error, failedAt: new Date().toISOString() }) + '\n');
+    fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: hook.error, failedAt: new Date().toISOString() }) + '\n');
     return send(res, 202, { ok: true, delivered: false, error: `Logged, but not delivered to Grok Bot: ${hook.error}. Saved to retry later.`, quest: { ...quest, status: 'Posted' }, state });
   }
   return send(res, 201, { ok: true, delivered: true, engine: 'grokbot', quest, state });
@@ -207,16 +309,32 @@ async function handleStatus(req, res) {
   let payload;
   try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
   const bot = String(payload.bot || '').toLowerCase();
-  if (!BOTS.includes(bot) || !STATUSES.includes(payload.status)) return send(res, 400, { ok: false, error: 'Bad bot or status' });
-  const state = setBot(bot, { status: payload.status, ...(typeof payload.task === 'string' ? { task: payload.task.slice(0, 2000) } : {}) });
+  const agentId = typeof payload.agentId === 'string' ? payload.agentId.trim() : '';
+  if (agentId && !/^[A-Za-z0-9._:-]{1,128}$/.test(agentId)) return send(res, 400, { ok: false, error: 'Bad agentId' });
+  const readyCall = !!agentId || payload.ready === true; // "this recruit exists now"
+  if (!BOTS.includes(bot) || !(STATUSES.includes(payload.status) || (readyCall && payload.status === undefined))) return send(res, 400, { ok: false, error: 'Bad bot or status' });
+  let status = payload.status || 'Idle';
+  const rec = recruitById(bot);
+  if (rec && rec.engine === 'grokbot') {
+    if (agentId) rec.agentId = agentId;
+    if (rec.status === 'summoning') {
+      if (status === 'Error' && !readyCall) { rec.status = 'failed'; rec.summonError = String(payload.error || 'The summoning failed.').slice(0, 300); }
+      else if (readyCall && status !== 'Error') { rec.status = 'ready'; rec.readyAt = new Date().toISOString(); delete rec.summonError; }
+      else status = 'Being summoned'; // progress pings while the bot is being built keep the summoning state
+    } else if (agentId && rec.status === 'failed' && status !== 'Error') { rec.status = 'ready'; rec.readyAt = new Date().toISOString(); delete rec.summonError; }
+    saveRecruits();
+  }
+  const state = setBot(bot, { status, ...(typeof payload.task === 'string' ? { task: payload.task.slice(0, 2000) } : {}) });
   const list = allQuests();
-  const q = (payload.questId && list.find((x) => x.id === payload.questId)) || list.find((x) => x.bot === bot && isOpenQuest(x));
+  const q = (payload.questId && list.find((x) => x.id === payload.questId))
+    || list.find((x) => x.bot === bot && isOpenQuest(x))
+    || list.find((x) => x.routeAs === bot && isOpenQuest(x)); // e.g. a Cursor recruit's quest reported by the "cursor" routine
   let updated = null;
-  if (q) {
+  if (q && !readyCall) {
     const patch = {};
     const qs = QUEST_STATUSES.includes(payload.questStatus)
       ? payload.questStatus
-      : (LEGACY_QUEST_STATUS[payload.questStatus] || questStatusFromBot(payload.status));
+      : (LEGACY_QUEST_STATUS[payload.questStatus] || questStatusFromBot(status));
     if (qs) patch.status = qs;
     if (typeof payload.result === 'string' && payload.result.trim()) {
       const text = payload.result.slice(0, 50000);
@@ -228,11 +346,20 @@ async function handleStatus(req, res) {
     if (Object.keys(patch).length) {
       appendUpdate(q.id, patch);
       updated = { ...q, ...patch };
+      if (q.bot !== bot) setBot(q.bot, { status, task: q.task }); // mirror onto the recruit that asked
     }
   }
-  return send(res, 200, { ok: true, state, quest: updated });
+  return send(res, 200, { ok: true, state, quest: updated, recruit: rec ? publicRecruit(rec) : undefined });
 }
 
+function engineAvailability() {
+  const hook = WEBHOOK_DRYRUN || !!(WEBHOOK_URL && WEBHOOK_KEY);
+  return [
+    { id: 'grokbot', label: 'Grok Bot', available: hook, note: 'A real Grok Bot, summoned for you' },
+    { id: 'gemini', label: 'Gemini', available: !!GEMINI_KEY, note: 'Answers straight from Google Gemini' },
+    { id: 'cursor', label: 'Cursor', available: hook, note: 'A Cursor coding agent that opens pull requests' },
+  ];
+}
 function listMemory() {
   let files = [];
   try { files = fs.readdirSync(MEMORY).filter((f) => f.endsWith('.md')).sort(); } catch {}
@@ -277,6 +404,10 @@ const server = http.createServer(async (req, res) => {
     if (m && req.method === 'GET') { const t = readResult(m[1]); return t == null ? send(res, 404, { ok: false, error: 'No result' }) : send(res, 200, { id: m[1], markdown: t }); }
     if (url.pathname === '/api/memory' && req.method === 'GET') return send(res, 200, { files: listMemory() });
     if (url.pathname === '/api/automations' && req.method === 'GET') return send(res, 200, automations());
+    if (url.pathname === '/api/recruits' && req.method === 'GET') return send(res, 200, { recruits: recruits.map(publicRecruit), engines: engineAvailability() });
+    if (url.pathname === '/api/recruit' && req.method === 'POST') return await handleRecruit(req, res);
+    const dm = url.pathname.match(/^\/api\/recruit\/([a-z0-9-]+)$/i);
+    if (dm && req.method === 'DELETE') return handleDismiss(res, dm[1].toLowerCase());
     if (url.pathname === '/api/quest' && req.method === 'POST') return await handleQuest(req, res);
     if (url.pathname === '/api/status' && req.method === 'POST') return await handleStatus(req, res);
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, url.pathname);

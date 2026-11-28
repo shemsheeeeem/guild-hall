@@ -46,3 +46,14 @@ Quests go through the same Grok Bot webhook as the other non-Gemini adventurers,
     python3 tools/screenshot.py            # app-home, preview, quests, mobile
     python3 tools/screenshot.py --cursor   # also preview-cursor.png (panel open on Cursor)
     python3 tools/screenshot.py --gemini   # also preview-gemini.png and inbox
+
+## Recruiting adventurers
+
+The sidebar's **＋ Add adventurer** opens the recruit form (name, class, engine). Recruits are saved in `data/recruits.json` (gitignored), get a deterministic pixel sprite and title from their name and class (`public/js/recruit-gen.js`), and can be dismissed from their panel. The original twelve cannot be dismissed.
+
+- **Gemini** recruits run through the Gemini quest path with a persona built from their name and class.
+- **Cursor** recruits send quests to the webhook as `bot: "cursor"` (with `adventurer`, `persona`, `requestedBy`), so the existing Cursor routine handles them. Its status callbacks for `cursor` are mirrored onto the recruit.
+- **Grok Bot** recruits fire the webhook once with `{ action: "recruit", type: "recruit", id, name, class, title, engine: "grok-bot", persona, ts, callback }` and show *Being summoned* until `/api/status` (localhost only) gets `{ bot: <id>, status: "Idle", agentId: <id> }` (or `ready: true`). Later quests include `agentId` and `adventurer`.
+
+API: `GET /api/recruits`, `POST /api/recruit {name, class, engine}`, `DELETE /api/recruit/:id`.
+Testing: `GUILD_HALL_WEBHOOK_DRYRUN=1` appends webhook bodies to `data/webhook-dryrun.log` instead of sending them; `GUILD_HALL_DATA` points the server at another data folder.

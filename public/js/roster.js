@@ -40,3 +40,21 @@ const ROSTER = [
 ];
 ROSTER.forEach((r) => { r.engine = r.engine || 'grokbot'; });
 ROSTER.forEach((r) => (r.look.id = r.id));
+
+// ── Recruited adventurers ────────────────────────────────────────────────────
+// Home spots (feet position in the 384×216 scene) in the order recruits are seated. Later recruits spread over a grid.
+const RECRUIT_SLOTS = [[232, 196], [268, 160], [362, 146], [60, 126], [224, 108], [110, 206], [24, 128], [150, 128], [300, 176], [196, 124], [20, 206], [346, 196]];
+function recruitSpot(slot) {
+  if (slot < RECRUIT_SLOTS.length) return RECRUIT_SLOTS[slot];
+  const k = slot - RECRUIT_SLOTS.length;
+  return [30 + (k % 9) * 40, 126 + Math.floor(k / 9) * 34 % 80];
+}
+function recruitEntry(rec) {
+  const [x, y] = recruitSpot(rec.slot | 0);
+  const ascii = String(rec.name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’]/g, "'");
+  return {
+    id: rec.id, name: rec.name, tag: ascii.length > 12 ? ascii.slice(0, 11) + '.' : ascii, cls: rec.title || rec.cls, x, y, tagDy: 0,
+    engine: rec.engine, role: rec.role || '', recruit: true,
+    look: RecruitGen.makeLook(rec.name, rec.cls, P, rec.id + '~' + RecruitGen.hash(rec.cls + '|' + rec.createdAt)),
+  };
+}

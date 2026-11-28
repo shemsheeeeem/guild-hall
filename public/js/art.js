@@ -221,6 +221,10 @@ function drawCharacter(g, L, f) {
       B(13, 12, 1, 8, P.steel); B(12, 11, 3, 2, P.silver); B(13, 11, 1, 1, P.cyan);
       B(12, 19, 3, 1, P.cyan); B(13, 19, 1, 1, P.white);
       break;
+    // Props for recruited adventurers
+    case 'sword': B(13, 8, 1, 11, P.silver); B(13, 7, 1, 1, P.white); B(14, 9, 1, 9, P.steel); B(11, 19, 5, 1, P.amber); B(13, 20, 1, 3, P.woodD); B(13, 23, 1, 1, P.amber); break;
+    case 'longbow': B(13, 8, 1, 1, P.wood); B(14, 9, 1, 10, P.wood); B(13, 19, 1, 1, P.wood); B(13, 9, 1, 10, P.silver); B(14, 13, 1, 2, P.woodD); break;
+    case 'tome': B(11, 15, 4, 5, P.crimson); B(14, 15, 1, 5, P.sand); B(11, 15, 4, 1, P.woodD); B(12, 17, 2, 1, P.amber); B(11, 19, 4, 1, P.plum); break;
   }
 }
 

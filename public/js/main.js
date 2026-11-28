@@ -8,7 +8,7 @@ const BG = buildBackground();
 const PROPS = buildProps();
 const BOARD_SPOT = { x: 310, y: 78 };
 const TORCHES = [{ x: 54, y: 30 }, { x: 124, y: 30 }, { x: 240, y: 30 }, { x: 270, y: 30 }];
-const STATUS_INFO = { Idle: { c: 'idle', t: 'Idle' }, Working: { c: 'working', t: 'Working' }, 'On Quest': { c: 'quest', t: 'On Quest' }, Done: { c: 'done', t: 'Done' }, Error: { c: 'error', t: 'Error' } };
+const STATUS_INFO = { Idle: { c: 'idle', t: 'Idle' }, Working: { c: 'working', t: 'Working' }, 'On Quest': { c: 'quest', t: 'On Quest' }, Done: { c: 'done', t: 'Done' }, Error: { c: 'error', t: 'Error' }, 'Being summoned': { c: 'summon', t: 'Being summoned' } };
 
 let state = { bots: {} };
 let quests = [];
@@ -38,9 +38,33 @@ function questRank(q) {
   return st === 'Working' ? 0 : st === 'Posted' ? 1 : 2;
 }
 
+// ── recruits: server-persisted adventurers join the roster live ──────────────
+let recruitList = [];
+function applyRecruits(list) {
+  recruitList = list; let changed = false;
+  const byRec = new Map(list.map((r) => [r.id, r]));
+  for (let i = chars.length - 1; i >= 0; i--) {
+    const c = chars[i], r = c.recruit && byRec.get(c.id);
+    if (c.recruit && (!r || r.createdAt !== c.rec.createdAt || r.cls !== c.rec.cls)) {
+      chars.splice(i, 1); const ri = ROSTER.findIndex((x) => x.id === c.id); if (ri >= 0) ROSTER.splice(ri, 1);
+      delete byId[c.id]; if (selected === c.id) closePanel(); if (hovered === c.id) hovered = null; changed = true;
+    }
+  }
+  for (const rec of list) {
+    if (byId[rec.id]) { byId[rec.id].rec = rec; continue; }
+    const e = recruitEntry(rec); ROSTER.push(e);
+    const i = chars.length;
+    const c = { ...e, rec, px: e.x, py: e.y, phase: i * 1.37, blinkAt: 1 + i * 0.7, blinkUntil: 0, mode: 'home', wait: 0, flip: false, nextWalk: 8 + i * 5 + Math.random() * 6 };
+    chars.push(c); byId[c.id] = c; changed = true;
+  }
+  if (changed && window.onRosterChange) window.onRosterChange();
+  if (window.onRecruitSync) window.onRecruitSync(list);
+}
+
 async function refresh() {
   try {
-    const [s, q] = await Promise.all([fetch('/api/state').then((r) => r.json()), fetch('/api/quests?limit=300').then((r) => r.json())]);
+    const [s, q, rc] = await Promise.all([fetch('/api/state').then((r) => r.json()), fetch('/api/quests?limit=300').then((r) => r.json()), fetch('/api/recruits').then((r) => r.json()).catch(() => null)]);
+    if (rc && Array.isArray(rc.recruits)) applyRecruits(rc.recruits);
     state = s; quests = (q.quests || []).map((item) => ({ ...item, status: normQuestStatus(item.status) }));
     if (selected) renderPanel(false);
     if (panel.classList.contains('open') && panel.dataset.mode === 'log') renderLog();
@@ -222,6 +246,12 @@ function drawLighting() {
   ctx.fillStyle = 'rgba(24,20,37,0.10)'; ctx.fillRect(0, 0, W, 3); ctx.fillRect(0, H - 3, W, 3); ctx.fillRect(0, 0, 3, H); ctx.fillRect(W - 3, 0, 3, H);
   ctx.fillStyle = 'rgba(24,20,37,0.06)'; ctx.fillRect(0, 0, W, 7); ctx.fillRect(0, H - 6, W, 6); ctx.fillRect(0, 0, 6, H); ctx.fillRect(W - 6, 0, 6, H);
 }
+function drawSummonCircle(c) {
+  const pulse = (Math.sin(T * 4) + 1) / 2;
+  ctx.globalAlpha = 0.45 + pulse * 0.3; ellipse(ctx, c.px, c.py, 12 + Math.round(pulse * 2), 4, P.violet);
+  ctx.globalAlpha = 0.6; ellipse(ctx, c.px, c.py, 9, 3, P.mauve); ctx.globalAlpha = 1;
+  for (let i = 0; i < 4; i++) { const a = T * 2.2 + i * 1.57, sx = Math.round(c.px + Math.cos(a) * 11), sy = Math.round(c.py - 2 + Math.sin(a) * 3.5 - ((T * 9 + i * 7) % 16)); rect(ctx, sx, sy, 1, 1, i % 2 ? P.pink : P.yellow); }
+}
 function drawTagAndBubble(c) {
   const hatExtra = c.look.hat === 'wizard' ? 6 : 0;
   const nm = (c.tag || c.name).toUpperCase();
@@ -243,6 +273,10 @@ function drawTagAndBubble(c) {
     rect(ctx, bx - 1, by + 1, 11, 9, P.night); rect(ctx, bx, by + 2, 9, 7, P.green); rect(ctx, bx, by + 2, 9, 1, P.yellow);
     rect(ctx, bx + 2, by + 5, 1, 1, P.white); rect(ctx, bx + 3, by + 6, 1, 1, P.white); rect(ctx, bx + 4, by + 5, 1, 1, P.white); rect(ctx, bx + 5, by + 4, 1, 1, P.white); rect(ctx, bx + 6, by + 3, 1, 1, P.white);
   }
+  if (st === 'Being summoned') {
+    rect(ctx, bx - 4, by + 1, 17, 10, P.night); rect(ctx, bx - 3, by + 2, 15, 8, P.violet); rect(ctx, bx - 3, by + 2, 15, 1, P.mauve);
+    for (let i = 0; i < 3; i++) { const up = Math.floor(T * 6 + c.phase) % 3 === i ? 1 : 0; rect(ctx, bx - 1 + i * 4, by + 5 - up, 2, 2, P.yellow); }
+  }
   if (st === 'Error') {
     rect(ctx, bx - 1, by + 1, 11, 9, P.night); rect(ctx, bx, by + 2, 9, 7, P.red);
     for (let i = 0; i < 5; i++) { rect(ctx, bx + 2 + i, by + 3 + i, 1, 1, P.white); rect(ctx, bx + 6 - i, by + 3 + i, 1, 1, P.white); }
@@ -261,7 +295,11 @@ function render() {
   for (const c of chars) ents.push({ y: c.py, draw: () => {
     if (selected === c.id || hovered === c.id) { ctx.globalAlpha = 0.6; ellipse(ctx, c.px, c.py, 9, 2, selected === c.id ? P.yellow : P.sand); ctx.globalAlpha = 1; }
     drawShadow(c.px, c.py);
+    const summoning = statusOf(c.id) === 'Being summoned';
+    if (summoning) drawSummonCircle(c);
+    if (summoning) ctx.globalAlpha = 0.55 + 0.2 * Math.sin(T * 5);
     ctx.drawImage(charSprite(c.look, frameFor(c), c.flip), Math.round(c.px - 12), Math.round(c.py - 31));
+    ctx.globalAlpha = 1;
     drawCharFx(c);
   } });
   ents.sort((a, b) => a.y - b.y).forEach((e) => e.draw());
@@ -354,7 +392,8 @@ function renderPanel(fresh) {
   const c = byId[selected], st = statusOf(c.id), info = STATUS_INFO[st] || STATUS_INFO.Idle, bs = state.bots[c.id] || {};
   $('botView').hidden = false; $('logView').hidden = true;
   $('pName').textContent = c.name; $('pClass').textContent = c.cls; $('pRole').textContent = c.role;
-  const eng = $('pEngine'); eng.textContent = c.engine === 'gemini' ? 'Engine: Gemini' : 'Engine: Grok Bot'; eng.className = 'engine ' + c.engine;
+  const eng = $('pEngine'); eng.textContent = 'Engine: ' + ({ gemini: 'Gemini', cursor: 'Cursor' }[c.engine] || 'Grok Bot'); eng.className = 'engine ' + c.engine;
+  $('dismissWrap').hidden = !c.recruit; $('dismissBtn').dataset.id = c.id;
   const latest = quests.find((q) => q.bot === c.id && (q.resultFile || q.status === 'Failed' || q.status === 'Error'));
   if (latest) {
     $('pResultWrap').hidden = false;

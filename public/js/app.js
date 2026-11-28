@@ -13,7 +13,7 @@ function face(c, size = 1) { // small portrait canvas of an adventurer
   return cv;
 }
 function drawFaceInto(cv, c) { const g = cv.getContext('2d'); g.imageSmoothingEnabled = false; g.clearRect(0, 0, cv.width, cv.height); g.drawImage(charSprite(c.look, { bob: 0, blink: false, step: 0, swing: false }, false), 0, -2); }
-const engineTag = (e) => `<span class="tag ${e}">${e === 'gemini' ? 'Gemini' : 'Grok Bot'}</span>`;
+const engineTag = (e) => `<span class="tag ${e}">${e === 'gemini' ? 'Gemini' : e === 'cursor' ? 'Cursor' : 'Grok Bot'}</span>`;
 const nameOf = (id) => (byId[id] ? byId[id].name : id);
 function toast(msg, err) {
   const t = el('toast'); t.onclick = null; t.textContent = msg;
@@ -199,17 +199,89 @@ function renderAdventurers() {
   }
 }
 
-// ── add adventurer (stub) ────────────────────────────────────────────────────
-el('addAdv').addEventListener('click', () => {
-  el('modalBox').innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>Recruit an adventurer</h2>
-    <p class="muted" style="margin-top:0">Coming soon. For now, ask in chat and a new adventurer gets drawn, given a class and wired to an engine.</p>
-    <label class="field">Name<input disabled placeholder="e.g. Code Knight"></label>
-    <label class="field">Class<input disabled placeholder="e.g. Paladin"></label>
-    <label class="field">Engine<select disabled><option>Grok Bot</option><option>Gemini</option><option>Claude (needs key)</option><option>OpenAI (needs key)</option></select></label>
-    <div class="row"><button class="btn" type="button" disabled>Recruit</button></div>`;
-  el('modal').hidden = false; el('modalBox').querySelector('.close').onclick = closeModal;
+// ── recruit an adventurer ────────────────────────────────────────────────────
+const ENGINE_HELP = {
+  grokbot: 'A real Grok Bot is summoned for them. They show “Being summoned” until they report in.',
+  gemini: 'Answers straight from Google Gemini, playing their class. Ready right away.',
+  cursor: 'A Cursor coding agent. Quests become pull requests and are never merged for you. Ready right away.',
+};
+async function openRecruitModal() {
   closeSidebar();
-});
+  const data = await fetch('/api/recruits').then((r) => r.json()).catch(() => ({ engines: [] }));
+  const engines = (data.engines && data.engines.length) ? data.engines : [{ id: 'grokbot', label: 'Grok Bot', available: true }, { id: 'gemini', label: 'Gemini', available: true }, { id: 'cursor', label: 'Cursor', available: true }];
+  const firstOk = (engines.find((e) => e.available) || engines[0]).id;
+  const box = el('modalBox');
+  box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>Recruit an adventurer</h2>
+    <p class="muted rc-help">Name them, pick a class and an engine, and they get their own pixel sprite and a seat in the hall.</p>
+    <form id="rcForm" autocomplete="off" novalidate>
+      <div class="rc-top"><div class="rc-frame"><canvas id="rcFace" width="24" height="30"></canvas></div>
+        <div class="rc-fields">
+          <label class="field">Name<input id="rcName" maxlength="24" placeholder="e.g. Code Knight" required></label>
+          <label class="field">Class<input id="rcClass" maxlength="30" placeholder="e.g. Paladin" required></label>
+        </div></div>
+      <label class="field">Engine<select id="rcEngine">${engines.map((e) => `<option value="${esc(e.id)}"${e.available ? '' : ' disabled'}${e.id === firstOk ? ' selected' : ''}>${esc(e.label)}${e.available ? '' : ' (not set up)'}</option>`).join('')}</select></label>
+      <p class="rc-note" id="rcNote"></p>
+      <p class="rc-title" id="rcTitle"></p>
+      <div class="row"><button class="btn" id="rcGo" type="submit">Recruit</button><span class="msg err" id="rcMsg"></span></div>
+    </form>`;
+  el('modal').hidden = false; box.querySelector('.close').onclick = closeModal;
+  const name = el('rcName'), cls = el('rcClass'), eng = el('rcEngine'), msg = el('rcMsg');
+  const preview = () => {
+    const n = name.value.trim() || 'Adventurer', c = cls.value.trim() || 'Wanderer';
+    drawFaceInto(el('rcFace'), { look: RecruitGen.makeLook(n, c, P, 'preview~' + RecruitGen.hash(n + '|' + c)) });
+    el('rcTitle').textContent = RecruitGen.makeTitle(n, c);
+    el('rcNote').textContent = ENGINE_HELP[eng.value] || '';
+  };
+  [name, cls].forEach((i) => i.addEventListener('input', () => { msg.textContent = ''; preview(); }));
+  eng.addEventListener('change', preview);
+  preview(); setTimeout(() => name.focus(), 30);
+  el('rcForm').addEventListener('submit', async (e) => {
+    e.preventDefault(); msg.textContent = '';
+    const body = { name: name.value, class: cls.value, engine: eng.value };
+    if (body.name.trim().length < 2) { msg.textContent = 'Give them a name (2–24 characters).'; return name.focus(); }
+    if (body.class.trim().length < 2) { msg.textContent = 'Pick a class (2–30 characters).'; return cls.focus(); }
+    const btn = el('rcGo'); btn.disabled = true; btn.textContent = 'Recruiting…';
+    try {
+      const r = await fetch('/api/recruit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!r.ok || !j.ok) { msg.textContent = j.error || 'Could not recruit.'; if (j.field === 'name') name.focus(); else if (j.field === 'class') cls.focus(); return; }
+      closeModal();
+      await window.guildRefresh();
+      location.hash = '#/home';
+      if (j.delivered === false) toast(j.error || 'The summoning did not go through.', true);
+      else if (j.recruit.status === 'summoning') toast(`${j.recruit.name} is being summoned…`);
+      const c = byId[j.recruit.id]; if (c) for (let i = 0; i < 18; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 1 });
+    } catch (err) { msg.textContent = 'Could not recruit: ' + err.message; }
+    finally { btn.disabled = false; btn.textContent = 'Recruit'; }
+  });
+}
+el('addAdv').addEventListener('click', openRecruitModal);
+
+function confirmDismiss(id) {
+  const c = byId[id]; if (!c || !c.recruit) return;
+  const box = el('modalBox');
+  box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>Dismiss ${esc(c.name)}?</h2>
+    <p class="rc-help">${esc(c.name)} leaves the hall and their saved profile is removed. Past quests stay on the Quest Board. This can't be undone.${c.engine === 'grokbot' ? ' Their Grok Bot is not deleted; remove it in Grok Bot if you no longer need it.' : ''}</p>
+    <div class="row"><button class="btn danger" id="dsYes" type="button">Dismiss</button><button class="btn ghost" id="dsNo" type="button">Keep</button></div><p class="msg err" id="dsMsg"></p>`;
+  el('modal').hidden = false; box.querySelector('.close').onclick = closeModal; el('dsNo').onclick = closeModal;
+  el('dsYes').onclick = async () => {
+    el('dsYes').disabled = true;
+    try {
+      const r = await fetch('/api/recruit/' + encodeURIComponent(id), { method: 'DELETE' }); const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || 'Failed');
+      closeModal(); closePanel(); await window.guildRefresh(); toast(`${c.name} left the guild.`);
+    } catch (err) { el('dsMsg').textContent = 'Could not dismiss: ' + err.message; el('dsYes').disabled = false; }
+  };
+}
+el('dismissBtn').addEventListener('click', () => confirmDismiss(el('dismissBtn').dataset.id));
+
+// The roster grew or shrank: rebuild everything that was built once from ROSTER.
+window.onRosterChange = () => {
+  el('party').innerHTML = ''; el('advGrid').innerHTML = '';
+  const f = el('questFilter'), v = f.value; while (f.options.length > 1) f.remove(1);
+  for (const c of ROSTER) f.add(new Option(c.name, c.id)); f.value = byId[v] ? v : '';
+  if (!byId[target]) setTarget('eva');
+};
 
 // ── composer with @adventurer picker ─────────────────────────────────────────
 const input = el('composerInput');
@@ -380,6 +452,32 @@ function watchQuests() {
 const _renderApp = renderApp;
 renderApp = function() { _renderApp(); watchQuests(); };
 window.onGuildData = renderApp;
+
+// ── recruit notifications (toast + chime + OS notification, same system as quests) ─
+function announceEvent({ title, body, err, onClick, tag }) {
+  const t = el('toast');
+  t.className = 'toast quest' + (err ? ' err' : '');
+  t.innerHTML = `<strong>${esc(title)}</strong><span>${esc(body)}</span>`;
+  t.hidden = false; t.onclick = () => { t.hidden = true; t.onclick = null; if (onClick) onClick(); };
+  clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; t.onclick = null; }, 8000);
+  playChime();
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try { const n = new Notification(title, { body: body.slice(0, 180), tag: tag || 'guild-hall-event' }); n.onclick = () => { try { window.focus(); } catch (e) {} if (onClick) onClick(); n.close(); }; } catch (e) {}
+  }
+}
+const recruitKnown = new Set(); let recruitInit = false;
+window.onRecruitSync = (list) => {
+  const open = (id) => () => { location.hash = '#/home'; setTimeout(() => openPanel(id), 50); };
+  let fresh = null;
+  for (const r of list) {
+    const key = `recruit:${r.id}:${r.createdAt}`, failKey = key + ':failed';
+    if (!recruitInit) { if (r.status === 'ready') notified.add(key); if (r.status === 'failed') notified.add(failKey); }
+    else if (r.status === 'ready' && !notified.has(key)) { notified.add(key); fresh = { title: r.engine === 'grokbot' ? `${r.name} has arrived!` : `${r.name} joined the guild!`, body: `${r.title} · ${({ gemini: 'Gemini', cursor: 'Cursor' }[r.engine] || 'Grok Bot')}`, onClick: open(r.id), tag: 'guild-hall-' + key }; }
+    else if (r.status === 'failed' && !notified.has(failKey)) { notified.add(failKey); fresh = { title: `${r.name}'s summoning failed`, body: r.summonError || 'Dismiss them and try again.', err: true, onClick: open(r.id), tag: 'guild-hall-' + failKey }; }
+  }
+  recruitInit = true; saveNotified();
+  if (fresh) announceEvent(fresh);
+};
 
 setTarget('eva');
 renderAutomations().then(() => { if (view !== 'automations') {} });
