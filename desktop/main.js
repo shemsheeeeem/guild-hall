@@ -13,6 +13,8 @@ const TARGETS = URLS.length ? URLS : DEFAULT_URLS;
 const PROBE_TIMEOUT_MS = 6000;
 const AUTO_RETRY_MS = 15000;
 const BG = '#140e20';
+const APP_ID = 'com.shemsheeeeem.guildhall';
+app.setAppUserModelId(APP_ID);
 
 let win = null;
 let currentBase = null;
@@ -146,7 +148,22 @@ if (!gotLock) {
 } else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(() => {
-    session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    const isAllowed = (url) => {
+      try { return allowedOrigins().includes(new URL(url).origin); } catch { return false; }
+    };
+    session.defaultSession.setPermissionRequestHandler((wc, perm, cb, details) => {
+      if (perm === 'notifications') {
+        const url = (details && details.requestingUrl) || (wc && wc.getURL && wc.getURL()) || '';
+        return cb(isAllowed(url));
+      }
+      cb(false);
+    });
+    session.defaultSession.setPermissionCheckHandler((wc, perm, requestingOrigin) => {
+      if (perm === 'notifications') {
+        return isAllowed(requestingOrigin || (wc && wc.getURL && wc.getURL()) || '');
+      }
+      return false;
+    });
     buildMenu();
     createWindow();
     setInterval(() => { if (win && !currentBase && !loading) connect(); }, AUTO_RETRY_MS);
