@@ -1,0 +1,18 @@
+# Runtime data, logs, and generated quest results
+data/
+*.log
+
+# Secrets — keys and the webhook URL live in .env only
+.env
+.env.*
+!.env.example
+
+# Dependencies and process state
+node_modules/
+server.pid
+
+# Large or locally refreshed screenshots
+screenshots/*.png
+preview-mobile.png
+preview-gemini.png
+app-mobile.png

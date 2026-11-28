@@ -1,0 +1,48 @@
+# The Guild Hall — v1
+
+A 2D pixel-art, isekai-style guild hall where each of Matthew's Grok Bots is an adventurer.
+All art is drawn in code (`public/js/art.js`) with the ENDESGA 32 palette — no external sprites.
+
+## Run
+    ./run.sh          # background, port 8787 on 0.0.0.0, PID in server.pid, logs in guild-hall.log
+    ./stop.sh
+    node server.js    # foreground (PORT / HOST env vars override)
+
+Keys come from the environment only. Copy `.env.example` to `.env` and fill in
+`GUILD_HALL_WEBHOOK_URL`, `GUILD_HALL_WEBHOOK_KEY`, and `GEMINI_API_KEY`.
+`./run.sh` sources `.env` if it exists. Never commit `.env`.
+
+Open http://<box>:8787/  ·  `?still&t=3.3` freezes animation (screenshots)  ·  `?open=<botId>` opens a panel  ·  `?log` opens the quest board.
+
+## Files
+- `server.js` — zero-dependency Node server. `GET /api/state`, `GET /api/quests?limit=&bot=`, `POST /api/quest {bot,task}`, `POST /api/status {bot,status,task?}`.
+  The Grok Bot webhook goes at the `TODO(grok-bot-webhook)` block in `handleQuest`.
+- `data/state.json` — per-bot status (Idle / Working / On Quest / Done). Mocked; edit freely.
+- `data/quests.log` — JSON lines `{bot, task, ts}`.
+- `public/js/art.js` — palette, 3×5 bitmap font, character generator, background + props.
+- `public/js/roster.js` — the ten adventurers (class, role, look, position).
+- `public/js/main.js` — animation loop, walking, particles, click-to-quest panel.
+- `tools/screenshot.py` — writes preview.png, preview-panel.png, preview-mobile.png.
+
+Fonts: Press Start 2P and Pixelify Sans (SIL Open Font License), bundled in `public/fonts`.
+
+## v2 (app shell + Gemini)
+- Single-page app: sidebar (Home, Quests, Inbox, Automations, Memory, Adventurers, Add adventurer stub), top status pills, bottom composer
+  ("Send a quest to the Guild Master…", @adventurer picker). Views in `public/js/app.js`.
+- 11th adventurer **Gemini** (Twin Star Oracle / Celestial Mage). Quests to Gemini skip the webhook: `server.js` calls the Gemini REST API
+  (models tried in order: GEMINI_MODELS env or gemini-4-neon → gemini-4-hydrogen → gemini-3.5-flash), 5-min timeout,
+  writes `data/results/<id>.md`, appends an update line to `data/quests.log`, sets status Done/Error.
+- New routes: `GET /api/results/:id`, `GET /api/memory` (data/memory/*.md), `GET /api/automations`.
+  `POST /api/status` (localhost only) also accepts `questId`, `questStatus` (Open|On Quest|Done|Error) and `result` (markdown) so a bot can report back to the Inbox.
+- Env (read at start-up, never logged): GUILD_HALL_WEBHOOK_KEY, GEMINI_API_KEY.
+- Screenshots: `python3 tools/screenshot.py [--gemini]`.
+
+## Cursor (coding agent)
+12th adventurer, class **Runesmith**. Looks: dark coat, cyan trim, a floating pointer-cursor hat and a rune chisel. The floor tag reads `CURSOR`; the panel and roster label is **Cursor (coding agent)**.
+
+Quests go through the same Grok Bot webhook as the other non-Gemini adventurers, with `bot: "cursor"`. They are never sent to the Gemini API. `/api/status` (localhost only) can mark Cursor Working/Done and attach a markdown result the same way as any other Grok Bot adventurer.
+
+## Screenshots
+    python3 tools/screenshot.py            # app-home, preview, quests, mobile
+    python3 tools/screenshot.py --cursor   # also preview-cursor.png (panel open on Cursor)
+    python3 tools/screenshot.py --gemini   # also preview-gemini.png and inbox

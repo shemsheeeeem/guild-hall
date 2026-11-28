@@ -1,0 +1,254 @@
+// Guild Hall app shell: routing, views, composer. Shares globals with main.js (state, quests, byId, ...).
+'use strict';
+const VIEWS = { home: 'Guild Hall', quests: 'Quest Board', inbox: 'Inbox', automations: 'Automations', memory: 'Memory', adventurers: 'Adventurers' };
+const el = (id) => document.getElementById(id);
+let view = 'home', target = 'eva', inboxSel = null, memSel = null, memFiles = null, autoData = null;
+const seen = new Set(JSON.parse(localStorage.getItem('gh-seen') || '[]'));
+const saveSeen = () => localStorage.setItem('gh-seen', JSON.stringify([...seen].slice(-500)));
+
+function face(c, size = 1) { // small portrait canvas of an adventurer
+  const cv = document.createElement('canvas'); cv.width = 24; cv.height = 30;
+  const g = cv.getContext('2d'); g.imageSmoothingEnabled = false;
+  g.drawImage(charSprite(c.look, { bob: 0, blink: false, step: 0, swing: false }, false), 0, -2);
+  return cv;
+}
+function drawFaceInto(cv, c) { const g = cv.getContext('2d'); g.imageSmoothingEnabled = false; g.clearRect(0, 0, cv.width, cv.height); g.drawImage(charSprite(c.look, { bob: 0, blink: false, step: 0, swing: false }, false), 0, -2); }
+const engineTag = (e) => `<span class="tag ${e}">${e === 'gemini' ? 'Gemini' : 'Grok Bot'}</span>`;
+const nameOf = (id) => (byId[id] ? byId[id].name : id);
+function toast(msg, err) { const t = el('toast'); t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3200); }
+const results = () => quests.filter((q) => q.resultFile || q.status === 'Error');
+function stripHeader(md) { const i = md.indexOf('\n---\n'); return i >= 0 ? md.slice(i + 5) : md; }
+
+// ── routing ────────────────────────────────────────────────────────────────
+function go() {
+  const v = (location.hash.match(/^#\/(\w+)/) || [])[1];
+  view = VIEWS[v] ? v : 'home';
+  for (const k of Object.keys(VIEWS)) el('view-' + k).hidden = k !== view;
+  document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('active', a.dataset.view === view));
+  el('viewTitle').textContent = VIEWS[view];
+  closeSidebar();
+  if (view !== 'home' && typeof closePanel === 'function' && panel.dataset.mode === 'log') closePanel();
+  renderApp();
+  if (view === 'home') requestAnimationFrame(() => window.guildResize && window.guildResize());
+}
+window.addEventListener('hashchange', go);
+
+function renderApp() {
+  renderPills();
+  if (view === 'quests') renderQuests();
+  else if (view === 'inbox') renderInbox();
+  else if (view === 'automations') renderAutomations();
+  else if (view === 'memory') renderMemory();
+  else if (view === 'adventurers') renderAdventurers();
+}
+window.onGuildData = renderApp;
+
+function renderParty() {
+  const box = el('party'); if (!box) return;
+  if (!box.children.length) for (const c of ROSTER) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'parchment'; b.dataset.id = c.id;
+    b.innerHTML = `<span><span>${esc(c.name)}</span><span class="st"><i></i><em></em></span></span>`; b.prepend(face(c));
+    b.onclick = () => openPanel(c.id); box.append(b);
+  }
+  for (const b of box.children) { const st = statusOf(b.dataset.id), info = STATUS_INFO[st] || STATUS_INFO.Idle; b.querySelector('i').className = info.c; b.querySelector('em').textContent = info.t; b.querySelector('em').style.fontStyle = 'normal'; }
+}
+function renderPills() {
+  renderParty();
+  const st = state.bots || {};
+  el('pillWorking').textContent = Object.values(st).filter((b) => b.status === 'Working' || b.status === 'On Quest').length;
+  const today = new Date().toDateString();
+  el('pillToday').textContent = quests.filter((q) => new Date(q.ts).toDateString() === today).length;
+  const unread = results().filter((q) => !seen.has(q.id)).length;
+  el('inboxBadge').hidden = !unread; el('inboxBadge').textContent = unread;
+}
+
+// ── quests board ─────────────────────────────────────────────────────────────
+function questCard(q) {
+  const c = byId[q.bot];
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'card parchment';
+  b.innerHTML = `<span class="who">${esc(nameOf(q.bot))}<time>${esc(ago(q.ts))}</time></span><span class="task">${esc(q.task)}</span>
+    <span class="tags">${engineTag(q.engine)}${q.status === 'Error' ? '<span class="tag err">Failed</span>' : ''}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>`;
+  if (c) b.prepend(face(c));
+  b.addEventListener('click', () => openQuest(q));
+  return b;
+}
+function renderQuests() {
+  const f = el('questFilter');
+  if (f.options.length <= 1) for (const c of ROSTER) f.add(new Option(c.name, c.id));
+  const list = quests.filter((q) => !f.value || q.bot === f.value);
+  const cols = { colOpen: list.filter((q) => q.status === 'Open' || q.status === 'Error'), colQuest: list.filter((q) => q.status === 'On Quest'), colDone: list.filter((q) => q.status === 'Done') };
+  for (const [id, items] of Object.entries(cols)) {
+    const box = el(id); box.innerHTML = '';
+    const h = box.parentElement.querySelector('h3'); let n = h.querySelector('.n'); if (!n) { n = document.createElement('span'); n.className = 'n'; h.append(n); } n.textContent = items.length;
+    if (!items.length) box.innerHTML = `<div class="empty">${id === 'colOpen' ? 'Nothing waiting.' : id === 'colQuest' ? 'No one is out on a quest.' : 'No finished quests yet.'}</div>`;
+    else items.forEach((q) => box.append(questCard(q)));
+  }
+  el('questCount').textContent = `${list.length} quest${list.length === 1 ? '' : 's'}`;
+}
+el('questFilter').addEventListener('change', renderQuests);
+
+async function openQuest(q) {
+  const box = el('modalBox');
+  box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>${esc(nameOf(q.bot))}'s quest</h2>
+    <div class="meta" style="color:var(--steel)">${esc(q.status)} · ${engineTag(q.engine)} · posted ${esc(ago(q.ts))}${q.model ? ' · ' + esc(q.model) : ''}</div>
+    <p style="font-size:16px;color:#fff">${esc(q.task)}</p><div id="qmBody"></div>
+    <div class="row"><button class="btn ghost" type="button" id="qmOpen">Open ${esc(nameOf(q.bot))}'s panel</button></div>`;
+  el('modal').hidden = false;
+  box.querySelector('.close').onclick = closeModal;
+  el('qmOpen').onclick = () => { closeModal(); location.hash = '#/home'; setTimeout(() => openPanel(q.bot), 50); };
+  if (q.status === 'Error') el('qmBody').innerHTML = `<p class="msg err">Failed: ${esc(q.error || 'unknown error')}</p>`;
+  else if (q.resultFile) {
+    el('qmBody').innerHTML = '<div class="result parchment md">Loading…</div>';
+    const j = await fetch('/api/results/' + q.id).then((r) => r.json()).catch(() => ({}));
+    el('qmBody').innerHTML = `<div class="result parchment md">${renderMarkdown(stripHeader(j.markdown || ''))}</div>`;
+    seen.add(q.id); saveSeen(); renderPills();
+  } else el('qmBody').innerHTML = `<p class="muted">${q.engine === 'gemini' ? 'Gemini is still working on this.' : 'Sent to Grok Bot — the reply arrives in that bot\'s chat.'}</p>`;
+}
+function closeModal() { el('modal').hidden = true; }
+el('modal').addEventListener('click', (e) => { if (e.target === el('modal')) closeModal(); });
+
+// ── inbox ────────────────────────────────────────────────────────────────────
+async function renderInbox() {
+  const items = results(); const ul = el('inboxList'); ul.innerHTML = '';
+  if (!items.length) {
+    ul.innerHTML = '<li class="empty" style="cursor:default">No replies yet.</li>';
+    el('inboxReader').innerHTML = '<div class="empty-art">When an adventurer finishes a quest, their report lands here.<br><br>Gemini\'s answers appear automatically. Grok Bot adventurers reply in their own chats.</div>';
+    return;
+  }
+  if (!inboxSel || !items.some((q) => q.id === inboxSel)) inboxSel = items[0].id;
+  for (const q of items) {
+    const li = document.createElement('li'); li.className = (q.id === inboxSel ? 'on ' : '') + (seen.has(q.id) ? '' : 'unread');
+    li.innerHTML = `<b>${esc(nameOf(q.bot))}<time>${esc(ago(q.finishedAt || q.ts))}</time></b><span>${esc(q.task)}</span>`;
+    li.onclick = () => { inboxSel = q.id; renderInbox(); };
+    ul.append(li);
+  }
+  const q = items.find((x) => x.id === inboxSel); const rd = el('inboxReader');
+  if (rd.dataset.id === q.id && rd.dataset.st === q.status) return;
+  rd.dataset.id = q.id; rd.dataset.st = q.status;
+  const head = `<h2>${esc(nameOf(q.bot))} reports</h2><div class="meta">${esc(q.task)}<br>${q.engine === 'gemini' ? 'Gemini' : 'Grok Bot'}${q.model ? ' · ' + esc(q.model) : ''} · ${esc(ago(q.finishedAt || q.ts))}</div>`;
+  if (q.status === 'Error') { rd.innerHTML = head + `<p class="md" style="color:var(--crimson)">This quest failed: ${esc(q.error || 'unknown error')}</p>`; }
+  else {
+    rd.innerHTML = head + '<div class="md">Loading…</div>';
+    const j = await fetch('/api/results/' + q.id).then((r) => r.json()).catch(() => ({}));
+    if (rd.dataset.id === q.id) rd.innerHTML = head + `<div class="md">${renderMarkdown(stripHeader(j.markdown || ''))}</div>`;
+  }
+  if (!seen.has(q.id)) { seen.add(q.id); saveSeen(); renderPills(); ul.querySelector('.on') && ul.querySelector('.on').classList.remove('unread'); }
+}
+
+// ── automations ──────────────────────────────────────────────────────────────
+async function renderAutomations() {
+  if (!autoData) autoData = await fetch('/api/automations').then((r) => r.json()).catch(() => ({ items: [], schedules: [] }));
+  const box = el('autoList');
+  box.innerHTML = autoData.items.map((a) => `<div class="auto parchment"><h3>${esc(a.name)} <span class="tag ${a.engine === 'Gemini' ? 'gemini' : 'grokbot'}">${esc(a.engine)}</span><span class="ok-tag ${/missing/i.test(a.status) ? 'bad' : ''}">${esc(a.status)}</span></h3>
+    <div class="meta">${esc(a.kind)}</div><p>${esc(a.description)}</p><div class="fields">${a.fields.map((f) => `<code>${esc(f)}</code>`).join('')}</div></div>`).join('')
+    + `<div class="section-title">Schedules</div><div class="empty">No scheduled quests yet. Recurring quests (like a Monday research sweep) will live here.</div>`;
+  const grok = autoData.items.find((a) => a.engine === 'Grok Bot'), gem = autoData.items.find((a) => a.engine === 'Gemini');
+  if (grok) el('dotGrok').className = 'dot ' + (/missing/i.test(grok.status) ? 'bad' : 'ok');
+  if (gem) el('dotGemini').className = 'dot ' + (/missing/i.test(gem.status) ? 'bad' : 'ok');
+}
+
+// ── memory ───────────────────────────────────────────────────────────────────
+async function renderMemory(force) {
+  if (!memFiles || force) memFiles = (await fetch('/api/memory').then((r) => r.json()).catch(() => ({ files: [] }))).files;
+  const ul = el('memList'); ul.innerHTML = '';
+  if (!memFiles.length) {
+    ul.innerHTML = '<li class="empty" style="cursor:default">No memory scrolls yet.</li>';
+    el('memReader').innerHTML = '<div class="empty-art">The guild\'s shared notes will appear here.<br><br>Drop Markdown files in <code>data/memory/</code> and they show up as scrolls.</div>';
+    return;
+  }
+  if (!memSel || !memFiles.some((f) => f.name === memSel)) memSel = memFiles[0].name;
+  for (const f of memFiles) {
+    const li = document.createElement('li'); li.className = f.name === memSel ? 'on' : '';
+    li.innerHTML = `<b>${esc(f.name.replace(/\.md$/, ''))}<time>${esc(ago(f.updated))}</time></b><span>${esc(f.content.split('\n').find((l) => l.trim() && !l.startsWith('#')) || '')}</span>`;
+    li.onclick = () => { memSel = f.name; renderMemory(); };
+    ul.append(li);
+  }
+  const f = memFiles.find((x) => x.name === memSel);
+  el('memReader').innerHTML = `<h2>${esc(f.name)}</h2><div class="meta">Read-only · updated ${esc(ago(f.updated))}</div><div class="md">${renderMarkdown(f.content)}</div>`;
+}
+
+// ── adventurers ──────────────────────────────────────────────────────────────
+function renderAdventurers() {
+  const grid = el('advGrid');
+  if (!grid.children.length) {
+    for (const c of ROSTER) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'adv parchment'; b.dataset.id = c.id;
+      b.innerHTML = `<div class="pf"></div><div class="nm">${esc(c.name)}</div><div class="cl">${esc(c.cls)}</div><div class="row2">${engineTag(c.engine)}<span class="pill"></span></div>`;
+      b.querySelector('.pf').append(face(c));
+      b.onclick = () => openPanel(c.id);
+      grid.append(b);
+    }
+  }
+  for (const b of grid.children) {
+    const st = statusOf(b.dataset.id), info = STATUS_INFO[st] || STATUS_INFO.Idle;
+    const p = b.querySelector('.pill'); p.className = 'pill ' + info.c; p.textContent = info.t;
+  }
+}
+
+// ── add adventurer (stub) ────────────────────────────────────────────────────
+el('addAdv').addEventListener('click', () => {
+  el('modalBox').innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>Recruit an adventurer</h2>
+    <p class="muted" style="margin-top:0">Coming soon. For now, ask in chat and a new adventurer gets drawn, given a class and wired to an engine.</p>
+    <label class="field">Name<input disabled placeholder="e.g. Code Knight"></label>
+    <label class="field">Class<input disabled placeholder="e.g. Paladin"></label>
+    <label class="field">Engine<select disabled><option>Grok Bot</option><option>Gemini</option><option>Claude (needs key)</option><option>OpenAI (needs key)</option></select></label>
+    <div class="row"><button class="btn" type="button" disabled>Recruit</button></div>`;
+  el('modal').hidden = false; el('modalBox').querySelector('.close').onclick = closeModal;
+  closeSidebar();
+});
+
+// ── composer with @adventurer picker ─────────────────────────────────────────
+const input = el('composerInput');
+function setTarget(id) {
+  target = id; const c = byId[id];
+  el('targetName').textContent = '@' + c.name; drawFaceInto(el('targetFace'), c);
+  input.placeholder = id === 'eva' ? 'Send a quest to the Guild Master…' : `Send a quest to ${c.name}…`;
+}
+function openPicker(filter = '') {
+  const ul = el('picker'); ul.innerHTML = '';
+  const f = filter.toLowerCase();
+  const list = ROSTER.filter((c) => !f || c.name.toLowerCase().replace(/\s/g, '').startsWith(f) || c.id.startsWith(f));
+  for (const c of list) {
+    const li = document.createElement('li'); li.className = c.id === target ? 'on' : '';
+    li.innerHTML = `<span><span>${esc(c.name)}${c.id === 'eva' ? ' · routes to the right bot' : ''}</span><small>${esc(c.cls)}</small></span><span class="eng">${engineTag(c.engine)}</span>`;
+    li.prepend(face(c));
+    li.onmousedown = (e) => { e.preventDefault(); setTarget(c.id); if (/^@\S*$/.test(input.value.split(' ')[0]) && input.value.startsWith('@')) input.value = input.value.replace(/^@\S*\s?/, ''); closePicker(); input.focus(); };
+    ul.append(li);
+  }
+  ul.hidden = !list.length;
+}
+function closePicker() { el('picker').hidden = true; }
+el('targetBtn').addEventListener('click', () => (el('picker').hidden ? openPicker() : closePicker()));
+input.addEventListener('input', () => {
+  input.style.height = 'auto'; input.style.height = Math.min(160, input.scrollHeight) + 'px';
+  const m = input.value.match(/^@(\S*)$/); if (m) openPicker(m[1]); else if (!input.value.startsWith('@')) closePicker();
+  const full = input.value.match(/^@(\S+)\s/);
+  if (full) { const c = ROSTER.find((r) => r.name.toLowerCase().replace(/\s/g, '') === full[1].toLowerCase() || r.id === full[1].toLowerCase()); if (c) { setTarget(c.id); input.value = input.value.slice(full[0].length); closePicker(); } }
+});
+input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); el('composer').requestSubmit(); } if (e.key === 'Escape') closePicker(); });
+document.addEventListener('click', (e) => { if (!el('composer').contains(e.target)) closePicker(); });
+el('composer').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const task = input.value.trim(); if (!task) return;
+  const btn = el('composerSend'); btn.disabled = true;
+  try {
+    const r = await fetch('/api/quest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: target, task }) });
+    const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || 'Failed');
+    state = j.state; quests.unshift(j.quest); input.value = ''; input.style.height = 'auto';
+    if (j.delivered === false) toast(j.error || 'Not delivered.', true);
+    else toast(j.engine === 'gemini' ? 'Gemini is reading the stars…' : `Quest sent to ${nameOf(target)}!`);
+    const c = byId[target]; for (let i = 0; i < 14; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 0.9 });
+    renderApp();
+  } catch (err) { toast('Could not send: ' + err.message, true); }
+  finally { btn.disabled = false; }
+});
+
+// ── mobile sidebar ───────────────────────────────────────────────────────────
+function closeSidebar() { el('sidebar').classList.remove('open'); el('scrim').hidden = true; }
+el('menuBtn').addEventListener('click', () => { el('sidebar').classList.add('open'); el('scrim').hidden = false; });
+el('scrim').addEventListener('click', closeSidebar);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeSidebar(); } });
+
+setTarget('eva');
+renderAutomations().then(() => { if (view !== 'automations') {} });
+go();

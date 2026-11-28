@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>The Guild Hall</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 8 8%22 shape-rendering=%22crispEdges%22%3E%3Cpath fill=%22%23a22633%22 d=%22M1 1h6v4l-3 2-3-2z%22/%3E%3Cpath fill=%22%23feae34%22 d=%22M3 2h2v3H3z%22/%3E%3C/svg%3E">
+</head>
+<body>
+<div class="app">
+  <aside id="sidebar" class="sidebar">
+    <div class="brand">
+      <span class="crest" aria-hidden="true"></span>
+      <div><div class="brand-name">The Guild Hall</div><div class="brand-sub">Matthew's adventurers</div></div>
+    </div>
+    <nav class="nav" id="nav">
+      <a href="#/home" data-view="home"><i class="ico ico-home"></i>Home</a>
+      <a href="#/quests" data-view="quests"><i class="ico ico-quests"></i>Quests</a>
+      <a href="#/inbox" data-view="inbox"><i class="ico ico-inbox"></i>Inbox<b id="inboxBadge" class="badge" hidden>0</b></a>
+      <a href="#/automations" data-view="automations"><i class="ico ico-auto"></i>Automations</a>
+      <a href="#/memory" data-view="memory"><i class="ico ico-memory"></i>Memory</a>
+      <a href="#/adventurers" data-view="adventurers"><i class="ico ico-party"></i>Adventurers</a>
+    </nav>
+    <button id="addAdv" class="add-adv" type="button">＋ Add adventurer</button>
+    <div class="side-foot">
+      <div class="engine-row"><span class="dot ok" id="dotGrok"></span>Grok Bot webhook</div>
+      <div class="engine-row"><span class="dot ok" id="dotGemini"></span>Gemini oracle</div>
+    </div>
+  </aside>
+  <div id="scrim" class="scrim" hidden></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button id="menuBtn" class="menu-btn" type="button" aria-label="Menu"><span></span><span></span><span></span></button>
+      <h1 id="viewTitle">Guild Hall</h1>
+      <div class="pills">
+        <span class="spill"><i class="pdot working"></i><b id="pillWorking">0</b><span class="lbl"> working</span></span>
+        <span class="spill"><i class="pdot quest"></i><b id="pillToday">0</b><span class="lbl"> quests today</span><span class="lbl-short"> today</span></span>
+      </div>
+    </header>
+
+    <section class="view" id="view-home">
+      <div id="sceneWrap" class="scene-wrap">
+        <div class="scene-frame"><canvas id="scene" width="384" height="216" aria-label="Pixel-art guild hall with twelve adventurers"></canvas></div>
+      </div>
+      <div class="party" id="party"></div>
+      <p class="hint">Click an adventurer to give them a quest · click the board for the quest log</p>
+    </section>
+
+    <section class="view" id="view-quests" hidden>
+      <div class="toolbar">
+        <label class="sel">Adventurer <select id="questFilter"><option value="">All adventurers</option></select></label>
+        <span class="muted" id="questCount"></span>
+      </div>
+      <div class="board">
+        <div class="col"><h3><i class="pdot open"></i>Open</h3><div class="cards" id="colOpen"></div></div>
+        <div class="col"><h3><i class="pdot quest"></i>On Quest</h3><div class="cards" id="colQuest"></div></div>
+        <div class="col"><h3><i class="pdot done"></i>Done</h3><div class="cards" id="colDone"></div></div>
+      </div>
+    </section>
+
+    <section class="view" id="view-inbox" hidden>
+      <div class="inbox">
+        <ul class="inbox-list" id="inboxList"></ul>
+        <article class="reader parchment" id="inboxReader"></article>
+      </div>
+    </section>
+
+    <section class="view" id="view-automations" hidden>
+      <div class="stack" id="autoList"></div>
+    </section>
+
+    <section class="view" id="view-memory" hidden>
+      <div class="inbox">
+        <ul class="inbox-list" id="memList"></ul>
+        <article class="reader parchment" id="memReader"></article>
+      </div>
+    </section>
+
+    <section class="view" id="view-adventurers" hidden>
+      <div class="grid" id="advGrid"></div>
+    </section>
+
+    <form class="composer" id="composer" autocomplete="off">
+      <button type="button" class="target" id="targetBtn" aria-haspopup="listbox"><canvas id="targetFace" width="24" height="30"></canvas><span id="targetName">@Eva</span><i class="caret"></i></button>
+      <ul class="picker" id="picker" role="listbox" hidden></ul>
+      <textarea id="composerInput" rows="1" maxlength="2000" placeholder="Send a quest to the Guild Master…"></textarea>
+      <button class="btn send" id="composerSend" type="submit">Send ▶</button>
+    </form>
+  </div>
+</div>
+
+<aside id="panel" class="dialog" data-mode="bot" aria-live="polite">
+  <button id="closeBtn" class="close" type="button" aria-label="Close">×</button>
+  <section id="botView">
+    <div class="head">
+      <div class="frame"><canvas id="portrait" width="24" height="30"></canvas></div>
+      <div>
+        <h2 id="pName">—</h2>
+        <div id="pClass" class="cls">—</div>
+        <span id="pStatus" class="pill idle">Idle</span> <span id="pEngine" class="engine grokbot">Engine: Grok Bot</span>
+      </div>
+    </div>
+    <p id="pRole" class="role"></p>
+    <div class="current"><span class="label">Current quest</span><p id="pTask"></p></div>
+    <div id="pResultWrap" hidden>
+      <span class="label">Latest result</span>
+      <div id="pResultMeta" class="meta"></div>
+      <div id="pResult" class="result parchment md"></div>
+    </div>
+    <form id="questForm">
+      <label class="label" for="questInput">Give Quest</label>
+      <textarea id="questInput" rows="3" maxlength="2000" placeholder="What should they do?"></textarea>
+      <div class="row"><button id="questBtn" class="btn" type="submit">▶ Give Quest</button><span id="questMsg" class="msg"></span></div>
+    </form>
+    <div class="label">Recent quests</div>
+    <ul id="pQuests" class="qlist"></ul>
+  </section>
+  <section id="logView" hidden>
+    <h2>Quest Board</h2>
+    <ul id="logList" class="qlist log"></ul>
+  </section>
+</aside>
+
+<div id="modal" class="modal" hidden><div class="modal-box dialog-box" id="modalBox"></div></div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="js/art.js"></script>
+<script src="js/roster.js"></script>
+<script src="js/main.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
