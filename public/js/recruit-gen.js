@@ -5,7 +5,48 @@
   function hash(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
   function mulberry(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-  // Archetypes: matched by keywords found in the class name. Colours are palette keys.
+  // Official Diablo IV playable classes as of 2026-11-28. Amazon is announced for H1 2027 and is excluded.
+  const DIABLO_CLASSES = [
+    { id: 'barbarian', name: 'Barbarian', diablo: true, outfit: 'tunic', hat: 'none', prop: 'axe',
+      epithets: ['Wrathcaller', 'Bloodhowl', 'Helltamer', 'Ironrage'],
+      blurb: 'Unparalleled strength. Wades in with an arsenal and a war cry.',
+      sets: [['rust', 'crimson', 'amber'], ['wood', 'woodD', 'tan'], ['clay', 'rust', 'yellow'], ['orange', 'woodD', 'amber']] },
+    { id: 'druid', name: 'Druid', diablo: true, outfit: 'robe', hat: 'none', prop: 'staff', orb: 'green',
+      epithets: ['Stormshaper', 'Earthwarden', 'Wildheart', 'Oakspeaker'],
+      blurb: 'A shapeshifter who commands earth, wind and storm.',
+      sets: [['greenD', 'forest', 'amber'], ['forest', 'teal', 'yellow'], ['wood', 'woodD', 'green'], ['teal', 'night', 'green']] },
+    { id: 'necromancer', name: 'Necromancer', diablo: true, outfit: 'robe', hat: 'hood', prop: 'skullstaff',
+      epithets: ['Bonecaller', 'Shadeweaver', 'Gravecrown', 'Bloodscribe'],
+      blurb: 'Conjures a vengeful horde and weaves bone, blood and shadow.',
+      sets: [['ink', 'night', 'sand'], ['plum', 'night', 'silver'], ['navy', 'ink', 'crimson'], ['teal', 'night', 'steel']] },
+    { id: 'rogue', name: 'Rogue', diablo: true, outfit: 'rogue', hat: 'hood', prop: 'dagger',
+      epithets: ['Shadowstep', 'Imbuer', 'Quickblade', 'Nightveil'],
+      blurb: 'An agile fighter who mixes blades, poisons and shadow magic.',
+      sets: [['navy', 'ink', 'crimson'], ['plum', 'night', 'amber'], ['slate', 'ink', 'cyan'], ['forest', 'teal', 'green']] },
+    { id: 'sorcerer', name: 'Sorcerer', diablo: true, outfit: 'robe', hat: 'wizard', prop: 'staff',
+      epithets: ['Frostweaver', 'Stormcaller', 'Cinderwright', 'Spellfire'],
+      blurb: 'Shapes lightning, ice and fire into whatever the fight needs.',
+      sets: [['blue', 'ink', 'cyan'], ['violet', 'plum', 'yellow'], ['sky', 'blue', 'white'], ['crimson', 'plum', 'amber']] },
+    { id: 'spiritborn', name: 'Spiritborn', diablo: true, outfit: 'tunic', hat: 'none', prop: 'spear',
+      epithets: ['Spiritwalker', 'Jaguar Fang', 'Eagle Eye', 'Guardiankin'],
+      blurb: 'A jungle predator who fights with glaives and the four Spirit Guardians.',
+      sets: [['forest', 'teal', 'amber'], ['teal', 'night', 'yellow'], ['orange', 'woodD', 'green'], ['greenD', 'forest', 'yellow']] },
+    { id: 'paladin', name: 'Paladin', diablo: true, outfit: 'armor', hat: 'helmet', prop: 'shield',
+      epithets: ['Oathkeeper', 'Lightwarden', 'Shield of Faith', 'Dawnhammer'],
+      blurb: 'A heavily armoured fighter who wields the Light, a hammer and a shield.',
+      sets: [['blue', 'ink', 'amber'], ['steel', 'navy', 'yellow'], ['white', 'silver', 'amber'], ['sky', 'blue', 'white']] },
+    { id: 'warlock', name: 'Warlock', diablo: true, outfit: 'robe', hat: 'hood', prop: 'tome',
+      epithets: ['Hellbinder', 'Veilripper', 'Wrathborn', 'Ashscribe'],
+      blurb: 'Bends demons and hellfire to their will, walking a razor’s edge.',
+      sets: [['crimson', 'night', 'orange'], ['plum', 'ink', 'hot'], ['ink', 'night', 'red'], ['rust', 'plum', 'amber']] },
+  ];
+  const CLASS_NAMES = DIABLO_CLASSES.map((d) => d.name);
+  function canonicalClass(cls) {
+    const c = String(cls || '').trim().toLowerCase();
+    return DIABLO_CLASSES.find((d) => d.name.toLowerCase() === c) || null;
+  }
+
+  // Archetypes for older custom-class recruits that are not a Diablo IV class.
   const ARCH = [
     { id: 'knight', kw: ['paladin', 'knight', 'warrior', 'fighter', 'guard', 'templar', 'crusader', 'champion', 'soldier', 'barbarian', 'berserker', 'samurai', 'lancer'],
       outfit: 'armor', hat: 'helmet', prop: 'sword', epithets: ['Oathkeeper', 'Shieldbearer', 'Vanguard', 'Ironwall'], blurb: 'Holds the line and takes on the heavy lifting.',
@@ -36,6 +77,8 @@
   const GENERIC_PICKS = ['knight', 'mage', 'rogue', 'ranger', 'bard', 'smith', 'sage', 'cleric'];
 
   function archetype(cls, name) {
+    const exact = canonicalClass(cls);
+    if (exact) return exact;
     const c = String(cls || '').toLowerCase();
     for (const a of ARCH) if (a.kw.some((k) => c.includes(k))) return { ...a, matched: true };
     const pick = ARCH.find((a) => a.id === GENERIC_PICKS[hash(String(name || '') + '|' + c) % GENERIC_PICKS.length]);
@@ -65,21 +108,32 @@
       outfit: a.outfit, main: col(m), mainD: col(md), trim: col(tr), hat: a.hat, prop: a.prop,
     };
     if (sk) { L.skin = col(sk[0]); L.skinD = col(sk[1]); }
-    // class-specific flourishes
-    if (a.id === 'knight') { L.hairStyle = pick(['short', 'short', 'spiky']); L.beard = r() < 0.3; L.pants = col('slate'); L.boots = col('plum'); if (r() < 0.5) L.cape = col(md); }
-    else if (a.id === 'mage') { L.hatC = col(m); L.hatD = col(md); L.orb = col(pick(['cyan', 'pink', 'yellow', 'green'])); if (r() < 0.4) L.specs = true; if (r() < 0.4) L.cape = col(md); }
-    else if (a.id === 'cleric') { L.sash = col(tr); }
-    else if (a.id === 'rogue') { L.hatL = col('slate'); L.mask = col(pick(['red', 'crimson', 'violet'])); L.pants = col('ink'); L.boots = col('night'); L.cape = col('ink'); }
-    else if (a.id === 'ranger') { L.hatL = col('greenD'); L.pants = col('woodD'); L.boots = col('plum'); L.cape = col(md); L.mask = null; L.hat = r() < 0.5 ? 'hood' : 'none'; if (L.hat === 'none') L.hairStyle = pick(['short', 'pony', 'bob']); }
-    else if (a.id === 'bard') { L.hatC = col(pick(['red', 'mauve', 'sky', 'hot'])); L.hatD = col('crimson'); L.pants = col('sand'); L.boots = col('woodD'); L.hat = r() < 0.7 ? 'beret' : 'none'; }
-    else if (a.id === 'smith') { L.pants = col('woodD'); if (r() < 0.4) L.specs = true; if (r() < 0.3) L.hat = 'none'; }
-    else if (a.id === 'sage') { L.hat = r() < 0.5 ? 'circlet' : 'none'; L.gem = col(pick(['cyan', 'pink', 'yellow'])); L.specs = r() < 0.5; L.cape = r() < 0.4 ? col('navy') : undefined; }
-    if (!a.matched) { L.hat = pick([L.hat, 'none']); }
+    if (a.orb) L.orb = col(a.orb);
+    if (a.diablo) {
+      if (a.id === 'barbarian') { L.beard = r() < 0.75; L.hairStyle = pick(['short', 'spiky', 'short']); L.pants = col('woodD'); L.boots = col('plum'); L.cape = col(md); }
+      else if (a.id === 'druid') { L.sash = col(tr); L.orb = col(pick(['green', 'yellow', 'cyan'])); L.hairStyle = pick(['long', 'spiky', 'short']); if (r() < 0.35) L.beard = true; }
+      else if (a.id === 'necromancer') { L.hatL = col('slate'); L.cape = col('ink'); L.sash = col('sand'); if (!L.skin) { L.skin = col('silver'); L.skinD = col('steel'); } }
+      else if (a.id === 'rogue') { L.hatL = col('slate'); L.pants = col('ink'); L.boots = col('night'); L.cape = col('ink'); if (r() < 0.45) L.mask = col(pick(['red', 'crimson', 'violet'])); }
+      else if (a.id === 'sorcerer') { L.hatC = col(m); L.hatD = col(md); L.orb = col(pick(['cyan', 'yellow', 'pink', 'sky'])); if (r() < 0.45) L.cape = col(md); if (r() < 0.25) L.specs = true; }
+      else if (a.id === 'spiritborn') { L.sash = col(tr); L.pants = col('woodD'); L.boots = col('plum'); L.hairStyle = pick(['short', 'spiky', 'pony']); }
+      else if (a.id === 'paladin') { L.pants = col('slate'); L.boots = col('plum'); if (r() < 0.5) L.cape = col(md); }
+      else if (a.id === 'warlock') { L.hatL = col('crimson'); L.cape = col('ink'); L.sash = col(tr); if (r() < 0.4) { L.hat = 'none'; L.hairStyle = pick(['long', 'short']); } if (!L.skin && r() < 0.4) { L.skin = col('skinD'); L.skinD = col('wood'); } }
+    } else {
+      if (a.id === 'knight') { L.hairStyle = pick(['short', 'short', 'spiky']); L.beard = r() < 0.3; L.pants = col('slate'); L.boots = col('plum'); if (r() < 0.5) L.cape = col(md); }
+      else if (a.id === 'mage') { L.hatC = col(m); L.hatD = col(md); L.orb = col(pick(['cyan', 'pink', 'yellow', 'green'])); if (r() < 0.4) L.specs = true; if (r() < 0.4) L.cape = col(md); }
+      else if (a.id === 'cleric') { L.sash = col(tr); }
+      else if (a.id === 'rogue') { L.hatL = col('slate'); L.mask = col(pick(['red', 'crimson', 'violet'])); L.pants = col('ink'); L.boots = col('night'); L.cape = col('ink'); }
+      else if (a.id === 'ranger') { L.hatL = col('greenD'); L.pants = col('woodD'); L.boots = col('plum'); L.cape = col(md); L.mask = null; L.hat = r() < 0.5 ? 'hood' : 'none'; if (L.hat === 'none') L.hairStyle = pick(['short', 'pony', 'bob']); }
+      else if (a.id === 'bard') { L.hatC = col(pick(['red', 'mauve', 'sky', 'hot'])); L.hatD = col('crimson'); L.pants = col('sand'); L.boots = col('woodD'); L.hat = r() < 0.7 ? 'beret' : 'none'; }
+      else if (a.id === 'smith') { L.pants = col('woodD'); if (r() < 0.4) L.specs = true; if (r() < 0.3) L.hat = 'none'; }
+      else if (a.id === 'sage') { L.hat = r() < 0.5 ? 'circlet' : 'none'; L.gem = col(pick(['cyan', 'pink', 'yellow'])); L.specs = r() < 0.5; L.cape = r() < 0.4 ? col('navy') : undefined; }
+      if (!a.matched) { L.hat = pick([L.hat, 'none']); }
+    }
     for (const k of Object.keys(L)) if (L[k] == null || L[k] === false) delete L[k];
     return L;
   }
 
-  const API = { hash, archetype, makeTitle, makeBlurb, makeLook, titleCase };
+  const API = { hash, archetype, makeTitle, makeBlurb, makeLook, titleCase, CLASSES: CLASS_NAMES, canonicalClass, officialName: (c) => (canonicalClass(c) || {}).name };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.RecruitGen = API;
 })(typeof window !== 'undefined' ? window : globalThis);

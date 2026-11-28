@@ -199,7 +199,7 @@ function recruitPayload(r) {
 async function handleRecruit(req, res) {
   let payload;
   try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
-  const name = cleanText(payload.name), cls = cleanText(payload.class != null ? payload.class : payload.cls);
+  const name = cleanText(payload.name); let cls = cleanText(payload.class != null ? payload.class : payload.cls);
   const engine = ({ 'grokbot': 'grokbot', 'grok-bot': 'grokbot', gemini: 'gemini', cursor: 'cursor' })[String(payload.engine || '').toLowerCase()];
   const bad = (error, field) => send(res, 400, { ok: false, error, field });
   if (name.length < 2 || name.length > 24) return bad('Name must be 2–24 characters.', 'name');
@@ -207,8 +207,9 @@ async function handleRecruit(req, res) {
   const id = slugOf(name);
   if (!id) return bad('Pick a name with at least one letter or number.', 'name');
   if (BUILTIN_NAMES.includes(name.toLowerCase()) || BUILTIN_BOTS.includes(id) || recruits.some((r) => r.id === id || r.name.toLowerCase() === name.toLowerCase())) return bad(`There is already an adventurer called “${name}”. Pick another name.`, 'name');
-  if (cls.length < 2 || cls.length > 30) return bad('Class must be 2–30 characters.', 'class');
-  if (!NAME_RE.test(cls)) return bad('Class can only use letters, numbers, spaces, apostrophes, periods and hyphens.', 'class');
+  const officialClass = RecruitGen.officialName(cls);
+  if (!officialClass) return bad('Pick a class from the list.', 'class');
+  cls = officialClass;
   if (!engine) return bad('Pick an engine: Grok Bot, Gemini or Cursor.', 'engine');
   if (recruits.length >= MAX_RECRUITS) return bad(`The hall is full (${MAX_RECRUITS} recruits). Dismiss someone first.`);
   if (engine === 'gemini' && !GEMINI_KEY) return bad('Gemini is not configured on this server (no API key).', 'engine');
@@ -404,7 +405,7 @@ const server = http.createServer(async (req, res) => {
     if (m && req.method === 'GET') { const t = readResult(m[1]); return t == null ? send(res, 404, { ok: false, error: 'No result' }) : send(res, 200, { id: m[1], markdown: t }); }
     if (url.pathname === '/api/memory' && req.method === 'GET') return send(res, 200, { files: listMemory() });
     if (url.pathname === '/api/automations' && req.method === 'GET') return send(res, 200, automations());
-    if (url.pathname === '/api/recruits' && req.method === 'GET') return send(res, 200, { recruits: recruits.map(publicRecruit), engines: engineAvailability() });
+    if (url.pathname === '/api/recruits' && req.method === 'GET') return send(res, 200, { recruits: recruits.map(publicRecruit), engines: engineAvailability(), classes: RecruitGen.CLASSES });
     if (url.pathname === '/api/recruit' && req.method === 'POST') return await handleRecruit(req, res);
     const dm = url.pathname.match(/^\/api\/recruit\/([a-z0-9-]+)$/i);
     if (dm && req.method === 'DELETE') return handleDismiss(res, dm[1].toLowerCase());

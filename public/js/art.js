@@ -225,6 +225,19 @@ function drawCharacter(g, L, f) {
     case 'sword': B(13, 8, 1, 11, P.silver); B(13, 7, 1, 1, P.white); B(14, 9, 1, 9, P.steel); B(11, 19, 5, 1, P.amber); B(13, 20, 1, 3, P.woodD); B(13, 23, 1, 1, P.amber); break;
     case 'longbow': B(13, 8, 1, 1, P.wood); B(14, 9, 1, 10, P.wood); B(13, 19, 1, 1, P.wood); B(13, 9, 1, 10, P.silver); B(14, 13, 1, 2, P.woodD); break;
     case 'tome': B(11, 15, 4, 5, P.crimson); B(14, 15, 1, 5, P.sand); B(11, 15, 4, 1, P.woodD); B(12, 17, 2, 1, P.amber); B(11, 19, 4, 1, P.plum); break;
+    case 'axe':
+      B(13, 13, 1, 8, P.woodD); B(12, 11, 4, 3, P.steel); B(13, 11, 2, 1, P.silver); B(15, 12, 1, 2, P.slate); B(12, 12, 1, 1, P.amber);
+      break;
+    case 'spear':
+      R(14, 0 + b, 1, 24 - b, P.woodD); B(13, -2, 3, 3, P.silver); B(14, -3, 1, 2, P.steel); B(14, -2, 1, 1, P.white);
+      break;
+    case 'skullstaff':
+      R(14, 2 + b, 1, 22 - b, P.woodD); B(13, -2, 3, 4, P.sand); B(13, -1, 1, 1, P.white); B(15, -1, 1, 1, P.white); B(14, 0, 1, 1, P.plum); B(13, 2, 3, 1, P.skinD);
+      break;
+    case 'shield':
+      B(0, 13, 4, 7, P.steel); B(0, 13, 4, 1, P.silver); B(1, 14, 2, 5, L.trim || P.blue); B(1, 15, 2, 1, P.yellow); B(1, 17, 2, 1, P.yellow);
+      B(13, 8, 1, 11, P.silver); B(13, 7, 1, 1, P.white); B(14, 9, 1, 9, P.steel); B(11, 19, 5, 1, P.amber); B(13, 20, 1, 3, P.woodD);
+      break;
   }
 }
 

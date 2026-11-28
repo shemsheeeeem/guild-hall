@@ -217,7 +217,7 @@ async function openRecruitModal() {
       <div class="rc-top"><div class="rc-frame"><canvas id="rcFace" width="24" height="30"></canvas></div>
         <div class="rc-fields">
           <label class="field">Name<input id="rcName" maxlength="24" placeholder="e.g. Code Knight" required></label>
-          <label class="field">Class<input id="rcClass" maxlength="30" placeholder="e.g. Paladin" required></label>
+          <label class="field">Class<select id="rcClass">${(RecruitGen.CLASSES||[]).map((n)=>`<option value="${esc(n)}"${n==='Paladin'?' selected':''}>${esc(n)}</option>`).join('')}</select></label>
         </div></div>
       <label class="field">Engine<select id="rcEngine">${engines.map((e) => `<option value="${esc(e.id)}"${e.available ? '' : ' disabled'}${e.id === firstOk ? ' selected' : ''}>${esc(e.label)}${e.available ? '' : ' (not set up)'}</option>`).join('')}</select></label>
       <p class="rc-note" id="rcNote"></p>
@@ -232,14 +232,14 @@ async function openRecruitModal() {
     el('rcTitle').textContent = RecruitGen.makeTitle(n, c);
     el('rcNote').textContent = ENGINE_HELP[eng.value] || '';
   };
-  [name, cls].forEach((i) => i.addEventListener('input', () => { msg.textContent = ''; preview(); }));
+  [name, cls].forEach((i) => { i.addEventListener('input', () => { msg.textContent = ''; preview(); }); i.addEventListener('change', () => { msg.textContent = ''; preview(); }); });
   eng.addEventListener('change', preview);
   preview(); setTimeout(() => name.focus(), 30);
   el('rcForm').addEventListener('submit', async (e) => {
     e.preventDefault(); msg.textContent = '';
     const body = { name: name.value, class: cls.value, engine: eng.value };
     if (body.name.trim().length < 2) { msg.textContent = 'Give them a name (2–24 characters).'; return name.focus(); }
-    if (body.class.trim().length < 2) { msg.textContent = 'Pick a class (2–30 characters).'; return cls.focus(); }
+    if (!RecruitGen.officialName(body.class)) { msg.textContent = 'Pick a class from the list.'; return cls.focus(); }
     const btn = el('rcGo'); btn.disabled = true; btn.textContent = 'Recruiting…';
     try {
       const r = await fetch('/api/recruit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
