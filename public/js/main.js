@@ -25,14 +25,29 @@ const particles = [];
 const motes = Array.from({ length: 22 }, (_, i) => ({ b: i % 2, u: Math.random(), v: Math.random(), s: 0.2 + Math.random() * 0.5 }));
 
 // ── data ─────────────────────────────────────────────────────────────────────
+function normQuestStatus(s) {
+  return ({ Open: 'Posted', 'On Quest': 'Working', Error: 'Failed' }[s]) || s || 'Working';
+}
+function questBadge(status) {
+  const st = normQuestStatus(status);
+  const mark = st === 'Working' ? '<i class="spin"></i>' : (st === 'Done' || st === 'Failed' ? '<i class="check"></i>' : '');
+  return `<span class="qbadge ${st.toLowerCase()}">${mark}${st}</span>`;
+}
+function questRank(q) {
+  const st = normQuestStatus(q.status);
+  return st === 'Working' ? 0 : st === 'Posted' ? 1 : 2;
+}
+
 async function refresh() {
   try {
     const [s, q] = await Promise.all([fetch('/api/state').then((r) => r.json()), fetch('/api/quests?limit=300').then((r) => r.json())]);
-    state = s; quests = q.quests || [];
+    state = s; quests = (q.quests || []).map((item) => ({ ...item, status: normQuestStatus(item.status) }));
     if (selected) renderPanel(false);
+    if (panel.classList.contains('open') && panel.dataset.mode === 'log') renderLog();
     if (window.onGuildData) window.onGuildData();
   } catch (e) { /* offline: keep last state */ }
 }
+window.guildRefresh = refresh;
 function statusOf(id) { return (state.bots[id] && state.bots[id].status) || 'Idle'; }
 
 // ── simulation ───────────────────────────────────────────────────────────────
@@ -340,11 +355,11 @@ function renderPanel(fresh) {
   $('botView').hidden = false; $('logView').hidden = true;
   $('pName').textContent = c.name; $('pClass').textContent = c.cls; $('pRole').textContent = c.role;
   const eng = $('pEngine'); eng.textContent = c.engine === 'gemini' ? 'Engine: Gemini' : 'Engine: Grok Bot'; eng.className = 'engine ' + c.engine;
-  const latest = quests.find((q) => q.bot === c.id && (q.resultFile || q.status === 'Error'));
+  const latest = quests.find((q) => q.bot === c.id && (q.resultFile || q.status === 'Failed' || q.status === 'Error'));
   if (latest) {
     $('pResultWrap').hidden = false;
     $('pResultMeta').textContent = `${latest.task} · ${ago(latest.finishedAt || latest.ts)}${latest.model ? ' · ' + latest.model : ''}`;
-    if (latest.status === 'Error') $('pResult').innerHTML = `<p class="err">This quest failed: ${esc(latest.error || 'unknown error')}</p>`;
+    if (latest.status === 'Failed' || latest.status === 'Error') $('pResult').innerHTML = `<p class="err">This quest failed: ${esc(latest.error || 'unknown error')}</p>`;
     else if ($('pResult').dataset.id !== latest.id) { $('pResult').dataset.id = latest.id; $('pResult').innerHTML = '<p class="muted">Loading…</p>';
       fetch('/api/results/' + latest.id).then((r) => r.json()).then((j) => { if ($('pResult').dataset.id === latest.id) $('pResult').innerHTML = renderMarkdown(j.markdown ? j.markdown.split('\n---\n').slice(1).join('\n---\n') || j.markdown : ''); }); }
   } else { $('pResultWrap').hidden = true; $('pResult').dataset.id = ''; }
@@ -353,12 +368,30 @@ function renderPanel(fresh) {
   const pc = $('portrait'), pg = pc.getContext('2d'); pg.imageSmoothingEnabled = false; pg.clearRect(0, 0, pc.width, pc.height);
   pg.drawImage(charSprite(c.look, { bob: 0, blink: false, step: 0, swing: false }, false), 0, -2);
   const mine = quests.filter((q) => q.bot === c.id).slice(0, 5);
-  $('pQuests').innerHTML = mine.length ? mine.map((q) => `<li><span>${esc(q.task)}</span><time>${esc(q.status)} · ${esc(ago(q.ts))}</time></li>`).join('') : '<li class="empty">No quests yet.</li>';
+  $('pQuests').innerHTML = mine.length ? mine.map((q) => `<li class="${normQuestStatus(q.status) === 'Done' || normQuestStatus(q.status) === 'Failed' ? 'finished' : ''}"><span>${questBadge(q.status)} ${esc(q.task)}</span><time>${esc(ago(q.finishedAt || q.ts))}</time></li>`).join('') : '<li class="empty">No quests yet.</li>';
   if (fresh) { $('questInput').value = ''; $('questInput').placeholder = `What should ${c.name} do?`; $('questMsg').textContent = ''; }
 }
 function renderLog() {
   $('botView').hidden = true; $('logView').hidden = false;
-  $('logList').innerHTML = quests.length ? quests.map((q) => `<li><b>${esc(byId[q.bot] ? byId[q.bot].name : q.bot)}</b><span>${esc(q.task)}</span><time>${esc(ago(q.ts))}</time></li>`).join('') : '<li class="empty">The board is empty. Click an adventurer to post the first quest.</li>';
+  if (!quests.length) {
+    $('logList').innerHTML = '<li class="empty">The board is empty. Click an adventurer to post the first quest.</li>';
+    return;
+  }
+  const list = quests.slice().sort((a, b) => questRank(a) - questRank(b) || new Date(b.finishedAt || b.ts) - new Date(a.finishedAt || a.ts));
+  $('logList').innerHTML = list.map((q) => {
+    const name = byId[q.bot] ? byId[q.bot].name : q.bot;
+    const st = normQuestStatus(q.status);
+    const finished = st === 'Done' || st === 'Failed';
+    const preview = finished ? (q.resultPreview || q.error || '') : '';
+    const when = ago(q.finishedAt || q.ts);
+    return `<li class="${finished ? 'finished' : ''} ${st === 'Failed' ? 'failed' : ''}" data-id="${esc(q.id)}">${questBadge(st)}<b>${esc(name)}</b><span class="qtask">${esc(q.task)}</span><time>${esc(when)}</time>${preview ? `<span class="qpreview">${esc(preview)}</span>` : ''}</li>`;
+  }).join('');
+  for (const li of $('logList').querySelectorAll('li[data-id]')) {
+    li.onclick = () => {
+      const q = quests.find((x) => x.id === li.dataset.id);
+      if (q && window.openCompletedQuest) window.openCompletedQuest(q);
+    };
+  }
 }
 $('questForm').addEventListener('submit', async (e) => {
   e.preventDefault();

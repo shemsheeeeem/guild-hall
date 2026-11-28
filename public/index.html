@@ -16,7 +16,7 @@
     </div>
     <nav class="nav" id="nav">
       <a href="#/home" data-view="home"><i class="ico ico-home"></i>Home</a>
-      <a href="#/quests" data-view="quests"><i class="ico ico-quests"></i>Quests</a>
+      <a href="#/quests" data-view="quests"><i class="ico ico-quests"></i>Quests<b id="questsBadge" class="badge" hidden>0</b></a>
       <a href="#/inbox" data-view="inbox"><i class="ico ico-inbox"></i>Inbox<b id="inboxBadge" class="badge" hidden>0</b></a>
       <a href="#/automations" data-view="automations"><i class="ico ico-auto"></i>Automations</a>
       <a href="#/memory" data-view="memory"><i class="ico ico-memory"></i>Memory</a>
@@ -37,6 +37,7 @@
       <div class="pills">
         <span class="spill"><i class="pdot working"></i><b id="pillWorking">0</b><span class="lbl"> working</span></span>
         <span class="spill"><i class="pdot quest"></i><b id="pillToday">0</b><span class="lbl"> quests today</span><span class="lbl-short"> today</span></span>
+        <button id="muteBtn" class="mute" type="button" aria-pressed="false" title="Mute quest chime" aria-label="Mute quest chime"><i></i></button>
       </div>
     </header>
 

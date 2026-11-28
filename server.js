@@ -40,7 +40,22 @@ function isLoopback(req) {
 const BOTS = ['eva', 'researchy', 'ghlie', 'emmie', 'webbie', 'pixie', 'mo', 'sunny', 'skillsmith', 'dreggbot', 'gemini', 'cursor'];
 const ENGINE = Object.fromEntries(BOTS.map((b) => [b, b === 'gemini' ? 'gemini' : 'grokbot']));
 const STATUSES = ['Idle', 'Working', 'On Quest', 'Done', 'Error'];
-const QUEST_STATUSES = ['Open', 'On Quest', 'Done', 'Error'];
+const QUEST_STATUSES = ['Posted', 'Working', 'Done', 'Failed'];
+const LEGACY_QUEST_STATUS = { Open: 'Posted', 'On Quest': 'Working', Error: 'Failed' };
+function normalizeQuestStatus(s) {
+  if (QUEST_STATUSES.includes(s)) return s;
+  return LEGACY_QUEST_STATUS[s] || 'Working';
+}
+function isOpenQuest(q) {
+  const st = normalizeQuestStatus(q.status);
+  return st === 'Posted' || st === 'Working';
+}
+function questStatusFromBot(s) {
+  if (s === 'Working' || s === 'On Quest') return 'Working';
+  if (s === 'Done') return 'Done';
+  if (s === 'Error') return 'Failed';
+  return null;
+}
 const RESULTS = path.join(DATA, 'results');
 const MEMORY = path.join(DATA, 'memory');
 const MIME = {
@@ -109,7 +124,7 @@ function allQuests() {
     let q; try { q = JSON.parse(l); } catch { return; }
     if (q.type === 'update') { const t = byId.get(q.id); if (t) { const { type, ...rest } = q; Object.assign(t, rest); } return; }
     q.id = q.id || `legacy-${i}`;
-    q.status = q.status || 'On Quest';
+    q.status = normalizeQuestStatus(q.status || 'Working');
     q.engine = q.engine || ENGINE[q.bot] || 'grokbot';
     byId.set(q.id, q); list.push(q);
   });
@@ -150,7 +165,7 @@ async function runGeminiQuest(q) {
     appendUpdate(q.id, { status: 'Done', resultFile, model: r.model, finishedAt: new Date().toISOString() });
     setBot(q.bot, { status: 'Done', task: q.task });
   } else {
-    appendUpdate(q.id, { status: 'Error', error: r.error, finishedAt: new Date().toISOString() });
+    appendUpdate(q.id, { status: 'Failed', error: r.error, finishedAt: new Date().toISOString() });
     setBot(q.bot, { status: 'Error', task: q.task });
     console.error(`Gemini quest ${q.id} failed: ${r.error}`);
   }
@@ -164,7 +179,7 @@ async function handleQuest(req, res) {
   if (!BOTS.includes(bot)) return send(res, 400, { ok: false, error: 'Unknown bot' });
   if (!task || task.length > 2000) return send(res, 400, { ok: false, error: 'Task must be 1–2000 characters' });
 
-  const quest = { id: newId(), bot, task, ts: new Date().toISOString(), engine: ENGINE[bot], status: 'On Quest' };
+  const quest = { id: newId(), bot, task, ts: new Date().toISOString(), engine: ENGINE[bot], status: 'Working' };
   fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
 
   if (ENGINE[bot] === 'gemini') {
@@ -178,9 +193,9 @@ async function handleQuest(req, res) {
   // Forward the quest to Grok Bot (webhook routine "Guild Hall Quests").
   const hook = await postWebhook({ action: 'quest', bot, task, ts: quest.ts });
   if (!hook.ok) {
-    appendUpdate(quest.id, { status: 'Open', error: hook.error });
+    appendUpdate(quest.id, { status: 'Posted', error: hook.error });
     fs.appendFileSync(PENDING_LOG, JSON.stringify({ action: 'quest', bot, task, ts: quest.ts, error: hook.error, failedAt: new Date().toISOString() }) + '\n');
-    return send(res, 202, { ok: true, delivered: false, error: `Logged, but not delivered to Grok Bot: ${hook.error}. Saved to retry later.`, quest: { ...quest, status: 'Open' }, state });
+    return send(res, 202, { ok: true, delivered: false, error: `Logged, but not delivered to Grok Bot: ${hook.error}. Saved to retry later.`, quest: { ...quest, status: 'Posted' }, state });
   }
   return send(res, 201, { ok: true, delivered: true, engine: 'grokbot', quest, state });
 }
@@ -194,16 +209,28 @@ async function handleStatus(req, res) {
   const bot = String(payload.bot || '').toLowerCase();
   if (!BOTS.includes(bot) || !STATUSES.includes(payload.status)) return send(res, 400, { ok: false, error: 'Bad bot or status' });
   const state = setBot(bot, { status: payload.status, ...(typeof payload.task === 'string' ? { task: payload.task.slice(0, 2000) } : {}) });
-  if (payload.questId) {
-    const q = allQuests().find((x) => x.id === payload.questId);
-    if (q) {
-      const patch = {};
-      if (QUEST_STATUSES.includes(payload.questStatus)) patch.status = payload.questStatus;
-      if (typeof payload.result === 'string' && payload.result.trim()) patch.resultFile = saveResult(q, payload.result.slice(0, 50000), { engine: 'Grok Bot' });
-      if (Object.keys(patch).length) appendUpdate(q.id, { ...patch, finishedAt: new Date().toISOString() });
+  const list = allQuests();
+  const q = (payload.questId && list.find((x) => x.id === payload.questId)) || list.find((x) => x.bot === bot && isOpenQuest(x));
+  let updated = null;
+  if (q) {
+    const patch = {};
+    const qs = QUEST_STATUSES.includes(payload.questStatus)
+      ? payload.questStatus
+      : (LEGACY_QUEST_STATUS[payload.questStatus] || questStatusFromBot(payload.status));
+    if (qs) patch.status = qs;
+    if (typeof payload.result === 'string' && payload.result.trim()) {
+      const text = payload.result.slice(0, 50000);
+      patch.resultFile = saveResult(q, text, { engine: 'Grok Bot' });
+      patch.resultPreview = text.slice(0, 400);
+    }
+    if (patch.status === 'Done' || patch.status === 'Failed') patch.finishedAt = new Date().toISOString();
+    if (typeof payload.error === 'string' && payload.error.trim()) patch.error = payload.error.slice(0, 2000);
+    if (Object.keys(patch).length) {
+      appendUpdate(q.id, patch);
+      updated = { ...q, ...patch };
     }
   }
-  return send(res, 200, { ok: true, state });
+  return send(res, 200, { ok: true, state, quest: updated });
 }
 
 function listMemory() {
@@ -259,4 +286,32 @@ const server = http.createServer(async (req, res) => {
     send(res, 500, { ok: false, error: 'Server error' });
   }
 });
+function backfillQuestStatusFromBots() {
+  const st = readState();
+  const list = allQuests();
+  for (const [bot, b] of Object.entries(st.bots || {})) {
+    if (!b || (b.status !== 'Done' && b.status !== 'Error')) continue;
+    const q = list.find((x) => x.bot === bot && isOpenQuest(x) && (!b.task || x.task === b.task));
+    if (!q) continue;
+    const done = b.status === 'Done';
+    const finishedAt = b.updated || new Date().toISOString();
+    const pixieFight = bot === 'pixie' && /naruto and luffy/i.test(q.task || '');
+    const text = pixieFight
+      ? 'I sent Matthew an anime battle image in my chat. It shows two original fighters, a ninja and a pirate, because I can\'t draw the actual copyrighted Naruto and Luffy characters.'
+      : (done
+        ? 'This quest was marked Done, but the original result text was not stored with the quest. The adventurer sent the result in their own chat.'
+        : '');
+    const patch = { status: done ? 'Done' : 'Failed', finishedAt };
+    if (done && text) {
+      patch.resultFile = saveResult(q, text, { engine: 'Grok Bot' });
+      patch.resultPreview = text.slice(0, 400);
+    } else if (!done) {
+      patch.error = 'Marked Error on the adventurer, with no quest result saved.';
+    }
+    appendUpdate(q.id, patch);
+    console.log(`Backfilled quest ${q.id} for ${bot} → ${patch.status}`);
+  }
+}
+backfillQuestStatusFromBots();
+
 server.listen(PORT, HOST, () => console.log(`Guild Hall listening on http://${HOST}:${PORT} (webhook key ${WEBHOOK_KEY ? 'loaded' : 'MISSING'}, gemini key ${GEMINI_KEY ? 'loaded' : 'MISSING'})`));

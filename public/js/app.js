@@ -15,8 +15,12 @@ function face(c, size = 1) { // small portrait canvas of an adventurer
 function drawFaceInto(cv, c) { const g = cv.getContext('2d'); g.imageSmoothingEnabled = false; g.clearRect(0, 0, cv.width, cv.height); g.drawImage(charSprite(c.look, { bob: 0, blink: false, step: 0, swing: false }, false), 0, -2); }
 const engineTag = (e) => `<span class="tag ${e}">${e === 'gemini' ? 'Gemini' : 'Grok Bot'}</span>`;
 const nameOf = (id) => (byId[id] ? byId[id].name : id);
-function toast(msg, err) { const t = el('toast'); t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3200); }
-const results = () => quests.filter((q) => q.resultFile || q.status === 'Error');
+function toast(msg, err) {
+  const t = el('toast'); t.onclick = null; t.textContent = msg;
+  t.className = 'toast' + (err ? ' err' : ''); t.hidden = false;
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 3200);
+}
+const results = () => quests.filter((q) => q.resultFile || q.status === 'Failed' || q.status === 'Error');
 function stripHeader(md) { const i = md.indexOf('\n---\n'); return i >= 0 ? md.slice(i + 5) : md; }
 
 // ── routing ────────────────────────────────────────────────────────────────
@@ -60,14 +64,20 @@ function renderPills() {
   el('pillToday').textContent = quests.filter((q) => new Date(q.ts).toDateString() === today).length;
   const unread = results().filter((q) => !seen.has(q.id)).length;
   el('inboxBadge').hidden = !unread; el('inboxBadge').textContent = unread;
+  const qUnread = quests.filter((q) => (q.status === 'Done' || q.status === 'Failed') && !seen.has(q.id)).length;
+  const qb = el('questsBadge'); if (qb) { qb.hidden = !qUnread; qb.textContent = qUnread; }
 }
 
 // ── quests board ─────────────────────────────────────────────────────────────
 function questCard(q) {
   const c = byId[q.bot];
-  const b = document.createElement('button'); b.type = 'button'; b.className = 'card parchment';
-  b.innerHTML = `<span class="who">${esc(nameOf(q.bot))}<time>${esc(ago(q.ts))}</time></span><span class="task">${esc(q.task)}</span>
-    <span class="tags">${engineTag(q.engine)}${q.status === 'Error' ? '<span class="tag err">Failed</span>' : ''}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>`;
+  const st = normQuestStatus(q.status);
+  const finished = st === 'Done' || st === 'Failed';
+  const b = document.createElement('button'); b.type = 'button';
+  b.className = 'card parchment' + (finished ? ' finished' : '');
+  const preview = finished && (q.resultPreview || q.error) ? `<span class="qpreview">${esc(q.resultPreview || q.error)}</span>` : '';
+  b.innerHTML = `<span class="who">${esc(nameOf(q.bot))}<time>${esc(ago(q.finishedAt || q.ts))}</time></span><span class="task">${esc(q.task)}</span>
+    <span class="tags">${questBadge(st)}${engineTag(q.engine)}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>${preview}`;
   if (c) b.prepend(face(c));
   b.addEventListener('click', () => openQuest(q));
   return b;
@@ -76,7 +86,11 @@ function renderQuests() {
   const f = el('questFilter');
   if (f.options.length <= 1) for (const c of ROSTER) f.add(new Option(c.name, c.id));
   const list = quests.filter((q) => !f.value || q.bot === f.value);
-  const cols = { colOpen: list.filter((q) => q.status === 'Open' || q.status === 'Error'), colQuest: list.filter((q) => q.status === 'On Quest'), colDone: list.filter((q) => q.status === 'Done') };
+  const cols = {
+    colOpen: list.filter((q) => q.status === 'Posted' || q.status === 'Open'),
+    colQuest: list.filter((q) => q.status === 'Working' || q.status === 'On Quest'),
+    colDone: list.filter((q) => q.status === 'Done' || q.status === 'Failed' || q.status === 'Error'),
+  };
   for (const [id, items] of Object.entries(cols)) {
     const box = el(id); box.innerHTML = '';
     const h = box.parentElement.querySelector('h3'); let n = h.querySelector('.n'); if (!n) { n = document.createElement('span'); n.className = 'n'; h.append(n); } n.textContent = items.length;
@@ -90,13 +104,13 @@ el('questFilter').addEventListener('change', renderQuests);
 async function openQuest(q) {
   const box = el('modalBox');
   box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>${esc(nameOf(q.bot))}'s quest</h2>
-    <div class="meta" style="color:var(--steel)">${esc(q.status)} · ${engineTag(q.engine)} · posted ${esc(ago(q.ts))}${q.model ? ' · ' + esc(q.model) : ''}</div>
+    <div class="meta" style="color:var(--steel)">${questBadge(q.status)} · ${engineTag(q.engine)} · posted ${esc(ago(q.ts))}${q.model ? ' · ' + esc(q.model) : ''}</div>
     <p style="font-size:16px;color:#fff">${esc(q.task)}</p><div id="qmBody"></div>
     <div class="row"><button class="btn ghost" type="button" id="qmOpen">Open ${esc(nameOf(q.bot))}'s panel</button></div>`;
   el('modal').hidden = false;
   box.querySelector('.close').onclick = closeModal;
   el('qmOpen').onclick = () => { closeModal(); location.hash = '#/home'; setTimeout(() => openPanel(q.bot), 50); };
-  if (q.status === 'Error') el('qmBody').innerHTML = `<p class="msg err">Failed: ${esc(q.error || 'unknown error')}</p>`;
+  if (q.status === 'Failed' || q.status === 'Error') el('qmBody').innerHTML = `<p class="msg err">Failed: ${esc(q.error || 'unknown error')}</p>`;
   else if (q.resultFile) {
     el('qmBody').innerHTML = '<div class="result parchment md">Loading…</div>';
     const j = await fetch('/api/results/' + q.id).then((r) => r.json()).catch(() => ({}));
@@ -126,7 +140,7 @@ async function renderInbox() {
   if (rd.dataset.id === q.id && rd.dataset.st === q.status) return;
   rd.dataset.id = q.id; rd.dataset.st = q.status;
   const head = `<h2>${esc(nameOf(q.bot))} reports</h2><div class="meta">${esc(q.task)}<br>${q.engine === 'gemini' ? 'Gemini' : 'Grok Bot'}${q.model ? ' · ' + esc(q.model) : ''} · ${esc(ago(q.finishedAt || q.ts))}</div>`;
-  if (q.status === 'Error') { rd.innerHTML = head + `<p class="md" style="color:var(--crimson)">This quest failed: ${esc(q.error || 'unknown error')}</p>`; }
+  if (q.status === 'Failed' || q.status === 'Error') { rd.innerHTML = head + `<p class="md" style="color:var(--crimson)">This quest failed: ${esc(q.error || 'unknown error')}</p>`; }
   else {
     rd.innerHTML = head + '<div class="md">Loading…</div>';
     const j = await fetch('/api/results/' + q.id).then((r) => r.json()).catch(() => ({}));
@@ -248,6 +262,124 @@ function closeSidebar() { el('sidebar').classList.remove('open'); el('scrim').hi
 el('menuBtn').addEventListener('click', () => { el('sidebar').classList.add('open'); el('scrim').hidden = false; });
 el('scrim').addEventListener('click', closeSidebar);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closeModal(); closeSidebar(); } });
+
+// ── quest completion notifications ──────────────────────────────────────────
+const notified = new Set(JSON.parse(localStorage.getItem('gh-notified') || '[]'));
+const saveNotified = () => localStorage.setItem('gh-notified', JSON.stringify([...notified].slice(-500)));
+let muteChime = localStorage.getItem('gh-mute') === '1';
+let audioCtx = null;
+
+function syncMuteBtn() {
+  const b = el('muteBtn'); if (!b) return;
+  b.setAttribute('aria-pressed', muteChime ? 'true' : 'false');
+  b.title = muteChime ? 'Unmute quest chime' : 'Mute quest chime';
+  b.setAttribute('aria-label', b.title);
+}
+if (el('muteBtn')) {
+  syncMuteBtn();
+  el('muteBtn').addEventListener('click', () => {
+    muteChime = !muteChime;
+    localStorage.setItem('gh-mute', muteChime ? '1' : '0');
+    syncMuteBtn();
+  });
+}
+
+function playChime() {
+  if (muteChime) return;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return;
+  try {
+    audioCtx = audioCtx || new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const now = audioCtx.currentTime;
+    [523.25, 659.25, 783.99].forEach((freq, i) => {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'square';
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, now + i * 0.09);
+      g.gain.exponentialRampToValueAtTime(0.07, now + i * 0.09 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.09 + 0.28);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(now + i * 0.09);
+      o.stop(now + i * 0.09 + 0.3);
+    });
+  } catch (e) { /* autoplay or WebAudio unavailable */ }
+}
+
+function requestNotifPermission() {
+  if (!('Notification' in window) || Notification.permission !== 'default') return;
+  Notification.requestPermission().catch(() => {});
+}
+document.addEventListener('click', function askNotifOnce() {
+  requestNotifPermission();
+  if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  document.removeEventListener('click', askNotifOnce);
+});
+
+function openCompletedQuest(q) {
+  const t = el('toast'); t.hidden = true; t.onclick = null;
+  if (q.resultFile || q.status === 'Failed' || q.status === 'Error') {
+    inboxSel = q.id;
+    location.hash = '#/inbox';
+    if (view === 'inbox') renderInbox();
+  } else {
+    location.hash = '#/quests';
+    openQuest(q);
+  }
+}
+window.openCompletedQuest = openCompletedQuest;
+
+function osNotify(q) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  const name = nameOf(q.bot);
+  const title = q.status === 'Failed' ? `${name} failed a quest!` : `${name} completed a quest!`;
+  const body = (q.resultPreview || q.error || q.task || '').replace(/\s+/g, ' ').slice(0, 180);
+  try {
+    const n = new Notification(title, { body, tag: 'guild-hall-' + q.id });
+    n.onclick = () => { try { window.focus(); } catch (e) {} openCompletedQuest(q); n.close(); };
+  } catch (e) { /* Notifications API not available in this context */ }
+}
+
+function questToast(q) {
+  const t = el('toast');
+  const name = nameOf(q.bot);
+  const title = q.status === 'Failed' ? `${name} failed a quest!` : `${name} completed a quest!`;
+  const preview = (q.resultPreview || q.error || q.task || '').replace(/\s+/g, ' ').slice(0, 200);
+  t.className = 'toast quest' + (q.status === 'Failed' ? ' err' : '');
+  t.innerHTML = `<strong>${esc(title)}</strong><span>${esc(preview)}</span>`;
+  t.hidden = false;
+  t.onclick = () => openCompletedQuest(q);
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => { t.hidden = true; t.onclick = null; }, 8000);
+}
+
+function announceQuest(q) {
+  questToast(q);
+  playChime();
+  osNotify(q);
+}
+
+function watchQuests() {
+  const fresh = [];
+  for (const q of quests) {
+    const st = normQuestStatus(q.status);
+    if ((st === 'Done' || st === 'Failed') && !notified.has(q.id)) {
+      notified.add(q.id);
+      fresh.push(q);
+    }
+  }
+  if (!fresh.length) return;
+  saveNotified();
+  fresh.sort((a, b) => new Date(b.finishedAt || b.ts) - new Date(a.finishedAt || a.ts));
+  announceQuest(fresh[0]);
+  for (const q of fresh.slice(1)) osNotify(q);
+  renderPills();
+}
+
+const _renderApp = renderApp;
+renderApp = function() { _renderApp(); watchQuests(); };
+window.onGuildData = renderApp;
 
 setTarget('eva');
 renderAutomations().then(() => { if (view !== 'automations') {} });
