@@ -4,6 +4,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -16,6 +17,7 @@ const QUEST_LOG = path.join(DATA, 'quests.log');
 const PENDING_LOG = path.join(DATA, 'pending-webhooks.log');
 const RECRUITS_FILE = path.join(DATA, 'recruits.json');
 const DRYRUN_LOG = path.join(DATA, 'webhook-dryrun.log');
+const UPLOADS = path.join(DATA, 'quest-uploads');
 
 // Grok Bot webhook. The sender key is read from the environment at start-up only;
 // it is never written to disk, sent to the browser, or logged.
@@ -42,6 +44,25 @@ function isLoopback(req) {
   const a = req.socket.remoteAddress || '';
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }
+function ipv4(addr) { return String(addr || '').replace('::ffff:', ''); }
+function isTailscaleAddr(addr) {
+  const ip = ipv4(addr);
+  const m = ip.match(/^100\.(\d+)\.(\d+)\.(\d+)$/);
+  if (!m) return false;
+  const a = Number(m[1]);
+  return a >= 64 && a <= 127; // 100.64.0.0/10
+}
+function isTrustedClient(req) {
+  if (isLoopback(req) || isTailscaleAddr(req.socket.remoteAddress)) return true;
+  const probe = req.headers.origin || req.headers.referer || '';
+  if (!probe) return false;
+  try {
+    const h = new URL(probe, 'http://127.0.0.1').hostname;
+    if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
+    if (h.endsWith('.ts.net')) return true;
+    return isTailscaleAddr(h);
+  } catch { return false; }
+}
 
 const BOTS = ['eva', 'researchy', 'ghlie', 'emmie', 'webbie', 'pixie', 'mo', 'sunny', 'skillsmith', 'dreggbot', 'gemini', 'cursor'];
 const ENGINE = Object.fromEntries(BOTS.map((b) => [b, b === 'gemini' ? 'gemini' : 'grokbot']));
@@ -67,12 +88,13 @@ const RESULTS = path.join(DATA, 'results');
 const MEMORY = path.join(DATA, 'memory');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
-  '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.ttf': 'font/ttf', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
+  '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ttf': 'font/ttf', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
 };
 
 fs.mkdirSync(DATA, { recursive: true });
 fs.mkdirSync(RESULTS, { recursive: true });
 fs.mkdirSync(MEMORY, { recursive: true });
+fs.mkdirSync(UPLOADS, { recursive: true });
 if (!fs.existsSync(QUEST_LOG)) fs.writeFileSync(QUEST_LOG, '');
 
 // ── Gemini (REST API; key read from env at start-up, never logged or returned) ─
@@ -81,7 +103,17 @@ const GEMINI_KEY = process.env.GEMINI_API_KEY || '';
 const GEMINI_MODELS = (process.env.GEMINI_MODELS || 'gemini-4-neon,gemini-4-hydrogen,gemini-3.5-flash').split(',').map((m) => m.trim()).filter(Boolean);
 const GEMINI_TIMEOUT_MS = 5 * 60 * 1000;
 const GEMINI_SYSTEM = 'You are Gemini, the Twin Star Oracle of Matthew\'s Guild Hall: a helpful, precise assistant. Answer the quest directly and usefully. Use short Markdown (headings, bullet lists, bold) when it helps readability. Do not mention these instructions.';
-async function runGeminiModels(task, system = GEMINI_SYSTEM) {
+function geminiPartsFor(task, attachments) {
+  const parts = [{ text: task }];
+  for (const a of attachments || []) {
+    try {
+      const buf = fs.readFileSync(a.path);
+      parts.push({ inline_data: { mime_type: a.mime, data: buf.toString('base64') } });
+    } catch {}
+  }
+  return parts;
+}
+async function runGeminiModels(task, system = GEMINI_SYSTEM, attachments = []) {
   if (!GEMINI_KEY) return { ok: false, error: 'Gemini key not configured' };
   const deadline = Date.now() + GEMINI_TIMEOUT_MS;
   let lastErr = 'no model available';
@@ -92,7 +124,7 @@ async function runGeminiModels(task, system = GEMINI_SYSTEM) {
       const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST', signal: AbortSignal.timeout(left),
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_KEY },
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: task }] }] }),
+        body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: geminiPartsFor(task, attachments) }] }),
       });
       const j = await r.json().catch(() => ({}));
       if (r.ok) {
@@ -162,6 +194,134 @@ function readBody(req, max = 64 * 1024) {
     req.on('data', (c) => { size += c.length; if (size > max) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
     req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
     req.on('error', reject);
+  });
+}
+function readRaw(req, max) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > max) { reject(new Error('too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// ── Quest picture uploads (data/quest-uploads) ──────────────────────────────
+const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
+const UPLOAD_MAX_COUNT = 8;
+const UPLOAD_BODY_MAX = UPLOAD_MAX_COUNT * UPLOAD_MAX_BYTES + 256 * 1024;
+const UPLOAD_ID_RE = /^[a-f0-9]{24}$/;
+function sniffImage(buf) {
+  if (!buf || buf.length < 12) return null;
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return { ext: '.png', mime: 'image/png' };
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return { ext: '.jpg', mime: 'image/jpeg' };
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return { ext: '.gif', mime: 'image/gif' };
+  if (buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) return { ext: '.webp', mime: 'image/webp' };
+  return null;
+}
+function safeFilename(name) {
+  let n = path.basename(String(name || 'picture')).replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '_').replace(/\s+/g, ' ').trim();
+  if (!n || n === '.' || n === '..') n = 'picture';
+  return n.slice(0, 120);
+}
+function parseMultipart(buf, boundary) {
+  const bound = Buffer.from('--' + boundary);
+  const parts = [];
+  let pos = buf.indexOf(bound);
+  while (pos >= 0) {
+    let start = pos + bound.length;
+    if (buf[start] === 0x2d && buf[start + 1] === 0x2d) break;
+    if (buf[start] === 0x0d && buf[start + 1] === 0x0a) start += 2;
+    const headerEnd = buf.indexOf('\r\n\r\n', start);
+    if (headerEnd < 0) break;
+    const headers = buf.slice(start, headerEnd).toString('utf8');
+    const next = buf.indexOf(bound, headerEnd + 4);
+    if (next < 0) break;
+    let bodyEnd = next;
+    if (bodyEnd >= 2 && buf[bodyEnd - 2] === 0x0d && buf[bodyEnd - 1] === 0x0a) bodyEnd -= 2;
+    const name = /name="([^"]*)"/.exec(headers);
+    const filename = /filename\*?=(?:UTF-8''|")(.*?)(?:"|;|$)/i.exec(headers);
+    const ctype = /content-type:\s*([^\r\n]+)/i.exec(headers);
+    let fname = filename ? filename[1] : '';
+    try { fname = decodeURIComponent(fname); } catch {}
+    parts.push({ name: name ? name[1] : '', filename: fname, type: ctype ? ctype[1].trim() : '', body: buf.slice(headerEnd + 4, bodyEnd) });
+    pos = next;
+  }
+  return parts;
+}
+function publicAttachment(meta) {
+  return {
+    id: meta.id,
+    filename: meta.filename,
+    mime: meta.mime,
+    path: path.resolve(UPLOADS, meta.id + meta.ext),
+    url: `http://127.0.0.1:${PORT}/api/quest-uploads/${meta.id}`,
+  };
+}
+function loadAttachment(id) {
+  if (!UPLOAD_ID_RE.test(id)) return null;
+  try {
+    const meta = JSON.parse(fs.readFileSync(path.join(UPLOADS, id + '.json'), 'utf8'));
+    if (!meta || !UPLOAD_ID_RE.test(meta.id) || !fs.existsSync(path.join(UPLOADS, meta.id + meta.ext))) return null;
+    return meta;
+  } catch { return null; }
+}
+function resolveAttachments(raw) {
+  const ids = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const id = typeof item === 'string' ? item : (item && item.id);
+    if (!id) continue;
+    if (ids.includes(id)) continue;
+    ids.push(String(id));
+  }
+  if (ids.length > UPLOAD_MAX_COUNT) return { error: `You can attach up to ${UPLOAD_MAX_COUNT} pictures.` };
+  const list = [];
+  for (const id of ids) {
+    const meta = loadAttachment(id);
+    if (!meta) return { error: 'An attached picture is missing or invalid. Try attaching it again.' };
+    list.push(publicAttachment(meta));
+  }
+  return { list };
+}
+async function handleUpload(req, res) {
+  if (!isTrustedClient(req)) return send(res, 403, { ok: false, error: 'Uploads are only accepted from the Guild Hall network.' });
+  const ctype = String(req.headers['content-type'] || '');
+  const m = /multipart\/form-data;\s*boundary=(?:"([^"]+)"|([^;]+))/i.exec(ctype);
+  if (!m) return send(res, 400, { ok: false, error: 'Expected a multipart image upload.' });
+  const boundary = (m[1] || m[2]).trim();
+  let buf;
+  try { buf = await readRaw(req, UPLOAD_BODY_MAX); }
+  catch (e) { return send(res, e.message === 'too large' ? 413 : 400, { ok: false, error: e.message === 'too large' ? 'That upload is too large.' : 'Upload failed.' }); }
+  const files = parseMultipart(buf, boundary).filter((p) => p.filename || /^(files?|pictures?|images?|attachments?)$/i.test(p.name));
+  if (!files.length) return send(res, 400, { ok: false, error: 'No picture was attached.' });
+  if (files.length > UPLOAD_MAX_COUNT) return send(res, 400, { ok: false, error: `You can attach up to ${UPLOAD_MAX_COUNT} pictures.` });
+  const attachments = [];
+  for (const part of files) {
+    if (part.body.length > UPLOAD_MAX_BYTES) return send(res, 413, { ok: false, error: 'Each picture must be 10 MB or smaller.' });
+    const kind = sniffImage(part.body);
+    if (!kind) return send(res, 400, { ok: false, error: 'Pictures must be PNG, JPG, GIF or WebP.' });
+    const id = crypto.randomBytes(12).toString('hex');
+    const meta = { id, filename: safeFilename(part.filename || ('picture' + kind.ext)), mime: kind.mime, ext: kind.ext, size: part.body.length, createdAt: new Date().toISOString() };
+    fs.writeFileSync(path.join(UPLOADS, id + kind.ext), part.body);
+    fs.writeFileSync(path.join(UPLOADS, id + '.json'), JSON.stringify(meta, null, 2));
+    attachments.push(publicAttachment(meta));
+  }
+  return send(res, 201, { ok: true, attachments });
+}
+function handleGetUpload(req, res, id) {
+  if (!isTrustedClient(req)) return send(res, 403, { ok: false, error: 'Forbidden' });
+  const meta = loadAttachment(id);
+  if (!meta) return send(res, 404, { ok: false, error: 'No such picture' });
+  const file = path.resolve(UPLOADS, meta.id + meta.ext);
+  if (!file.startsWith(path.resolve(UPLOADS) + path.sep)) return send(res, 403, { ok: false, error: 'Forbidden' });
+  fs.readFile(file, (err, buf) => {
+    if (err) return send(res, 404, { ok: false, error: 'No such picture' });
+    res.writeHead(200, {
+      'Content-Type': meta.mime,
+      'Content-Length': buf.length,
+      'Content-Disposition': `inline; filename="${String(meta.filename).replace(/["\r\n]+/g, '_')}"`,
+      'Cache-Control': 'private, max-age=3600',
+    });
+    res.end(buf);
   });
 }
 
@@ -251,7 +411,8 @@ loadRecruits();
 
 async function runGeminiQuest(q) {
   const rec = recruitById(q.bot);
-  const r = await runGeminiModels(q.task, rec ? recruitPersona(rec) : GEMINI_SYSTEM);
+  const attachments = (resolveAttachments((q.attachments || []).map((a) => a.id || a)).list) || [];
+  const r = await runGeminiModels(q.task, rec ? recruitPersona(rec) : GEMINI_SYSTEM, attachments);
   if (r.ok) {
     const resultFile = saveResult(q, r.text, { engine: 'Gemini', model: r.model });
     appendUpdate(q.id, { status: 'Done', resultFile, model: r.model, finishedAt: new Date().toISOString() });
@@ -267,7 +428,11 @@ async function handleQuest(req, res) {
   let payload;
   try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
   const bot = String(payload.bot || '').toLowerCase();
-  const task = String(payload.task || '').trim();
+  const resolved = resolveAttachments(payload.attachments);
+  if (resolved.error) return send(res, 400, { ok: false, error: resolved.error });
+  const attachments = resolved.list;
+  let task = String(payload.task || '').trim();
+  if (!task && attachments.length) task = attachments.length === 1 ? 'Please look at the attached picture.' : 'Please look at the attached pictures.';
   if (!BOTS.includes(bot)) return send(res, 400, { ok: false, error: 'Unknown bot' });
   if (!task || task.length > 2000) return send(res, 400, { ok: false, error: 'Task must be 1–2000 characters' });
   const rec = recruitById(bot);
@@ -275,6 +440,7 @@ async function handleQuest(req, res) {
   if (rec && rec.status === 'failed') return send(res, 409, { ok: false, error: `${rec.name}'s summoning failed. Dismiss them and recruit again.` });
 
   const quest = { id: newId(), bot, task, ts: new Date().toISOString(), engine: ENGINE[bot], status: 'Working' };
+  if (attachments.length) quest.attachments = attachments.map((a) => ({ id: a.id, filename: a.filename, mime: a.mime }));
   if (rec && rec.engine === 'cursor') quest.routeAs = 'cursor'; // the Cursor routine reports back as bot "cursor"
   fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
 
@@ -288,6 +454,7 @@ async function handleQuest(req, res) {
   const state = setBot(bot, { status: 'On Quest', task });
   // Forward the quest to Grok Bot (webhook routine "Guild Hall Quests").
   const body = { action: 'quest', bot, task, ts: quest.ts };
+  if (attachments.length) body.attachments = attachments;
   if (rec) {
     body.adventurer = { id: rec.id, name: rec.name, class: rec.cls, title: rec.title, engine: rec.engine === 'grokbot' ? 'grok-bot' : rec.engine };
     body.persona = recruitPersona(rec);
@@ -409,6 +576,9 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/recruit' && req.method === 'POST') return await handleRecruit(req, res);
     const dm = url.pathname.match(/^\/api\/recruit\/([a-z0-9-]+)$/i);
     if (dm && req.method === 'DELETE') return handleDismiss(res, dm[1].toLowerCase());
+    if (url.pathname === '/api/quest-uploads' && req.method === 'POST') return await handleUpload(req, res);
+    const up = url.pathname.match(/^\/api\/quest-uploads\/([a-f0-9]{24})$/i);
+    if (up && req.method === 'GET') return handleGetUpload(req, res, up[1].toLowerCase());
     if (url.pathname === '/api/quest' && req.method === 'POST') return await handleQuest(req, res);
     if (url.pathname === '/api/status' && req.method === 'POST') return await handleStatus(req, res);
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, url.pathname);

@@ -77,7 +77,7 @@ function questCard(q) {
   b.className = 'card parchment' + (finished ? ' finished' : '');
   const preview = finished && (q.resultPreview || q.error) ? `<span class="qpreview">${esc(q.resultPreview || q.error)}</span>` : '';
   b.innerHTML = `<span class="who">${esc(nameOf(q.bot))}<time>${esc(ago(q.finishedAt || q.ts))}</time></span><span class="task">${esc(q.task)}</span>
-    <span class="tags">${questBadge(st)}${engineTag(q.engine)}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>${preview}`;
+    <span class="tags">${questBadge(st)}${engineTag(q.engine)}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>${preview}${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
   if (c) b.prepend(face(c));
   b.addEventListener('click', () => openQuest(q));
   return b;
@@ -105,7 +105,7 @@ async function openQuest(q) {
   const box = el('modalBox');
   box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>${esc(nameOf(q.bot))}'s quest</h2>
     <div class="meta" style="color:var(--steel)">${questBadge(q.status)} · ${engineTag(q.engine)} · posted ${esc(ago(q.ts))}${q.model ? ' · ' + esc(q.model) : ''}</div>
-    <p style="font-size:16px;color:#fff">${esc(q.task)}</p><div id="qmBody"></div>
+    <p style="font-size:16px;color:#fff">${esc(q.task)}</p>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}<div id="qmBody"></div>
     <div class="row"><button class="btn ghost" type="button" id="qmOpen">Open ${esc(nameOf(q.bot))}'s panel</button></div>`;
   el('modal').hidden = false;
   box.querySelector('.close').onclick = closeModal;
@@ -132,14 +132,14 @@ async function renderInbox() {
   if (!inboxSel || !items.some((q) => q.id === inboxSel)) inboxSel = items[0].id;
   for (const q of items) {
     const li = document.createElement('li'); li.className = (q.id === inboxSel ? 'on ' : '') + (seen.has(q.id) ? '' : 'unread');
-    li.innerHTML = `<b>${esc(nameOf(q.bot))}<time>${esc(ago(q.finishedAt || q.ts))}</time></b><span>${esc(q.task)}</span>`;
+    li.innerHTML = `<b>${esc(nameOf(q.bot))}<time>${esc(ago(q.finishedAt || q.ts))}</time></b><span>${esc(q.task)}</span>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
     li.onclick = () => { inboxSel = q.id; renderInbox(); };
     ul.append(li);
   }
   const q = items.find((x) => x.id === inboxSel); const rd = el('inboxReader');
   if (rd.dataset.id === q.id && rd.dataset.st === q.status) return;
   rd.dataset.id = q.id; rd.dataset.st = q.status;
-  const head = `<h2>${esc(nameOf(q.bot))} reports</h2><div class="meta">${esc(q.task)}<br>${q.engine === 'gemini' ? 'Gemini' : 'Grok Bot'}${q.model ? ' · ' + esc(q.model) : ''} · ${esc(ago(q.finishedAt || q.ts))}</div>`;
+  const head = `<h2>${esc(nameOf(q.bot))} reports</h2><div class="meta">${esc(q.task)}<br>${q.engine === 'gemini' ? 'Gemini' : 'Grok Bot'}${q.model ? ' · ' + esc(q.model) : ''} · ${esc(ago(q.finishedAt || q.ts))}</div>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
   if (q.status === 'Failed' || q.status === 'Error') { rd.innerHTML = head + `<p class="md" style="color:var(--crimson)">This quest failed: ${esc(q.error || 'unknown error')}</p>`; }
   else {
     rd.innerHTML = head + '<div class="md">Loading…</div>';
@@ -313,14 +313,25 @@ input.addEventListener('input', () => {
 });
 input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); el('composer').requestSubmit(); } if (e.key === 'Escape') closePicker(); });
 document.addEventListener('click', (e) => { if (!el('composer').contains(e.target)) closePicker(); });
+const composerAttach = window.QuestAttach && QuestAttach.create({
+  textarea: input,
+  button: el('composerAttach'),
+  input: el('composerAttachInput'),
+  tray: el('composerAttaches'),
+  dropRoot: el('composer'),
+  onError(msg) { toast(msg, true); },
+});
 el('composer').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const task = input.value.trim(); if (!task) return;
+  const task = input.value.trim();
+  const attachmentIds = composerAttach ? composerAttach.ids() : [];
+  if (!task && !attachmentIds.length) return;
   const btn = el('composerSend'); btn.disabled = true;
   try {
-    const r = await fetch('/api/quest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: target, task }) });
+    const r = await fetch('/api/quest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: target, task, attachments: attachmentIds }) });
     const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || 'Failed');
     state = j.state; quests.unshift(j.quest); input.value = ''; input.style.height = 'auto';
+    if (composerAttach) composerAttach.clear();
     if (j.delivered === false) toast(j.error || 'Not delivered.', true);
     else toast(j.engine === 'gemini' ? 'Gemini is reading the stars…' : `Quest sent to ${nameOf(target)}!`);
     const c = byId[target]; for (let i = 0; i < 14; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 0.9 });
@@ -419,7 +430,7 @@ function questToast(q) {
   const title = q.status === 'Failed' ? `${name} failed a quest!` : `${name} completed a quest!`;
   const preview = (q.resultPreview || q.error || q.task || '').replace(/\s+/g, ' ').slice(0, 200);
   t.className = 'toast quest' + (q.status === 'Failed' ? ' err' : '');
-  t.innerHTML = `<strong>${esc(title)}</strong><span>${esc(preview)}</span>`;
+  t.innerHTML = `<strong>${esc(title)}</strong><span>${esc(preview)}</span>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
   t.hidden = false;
   t.onclick = () => openCompletedQuest(q);
   clearTimeout(toast.t);

@@ -86,7 +86,12 @@
     <form class="composer" id="composer" autocomplete="off">
       <button type="button" class="target" id="targetBtn" aria-haspopup="listbox"><canvas id="targetFace" width="24" height="30"></canvas><span id="targetName">@Eva</span><i class="caret"></i></button>
       <ul class="picker" id="picker" role="listbox" hidden></ul>
-      <textarea id="composerInput" rows="1" maxlength="2000" placeholder="Send a quest to the Guild Master…"></textarea>
+      <div class="composer-main">
+        <div id="composerAttaches" class="attaches" hidden></div>
+        <textarea id="composerInput" rows="1" maxlength="2000" placeholder="Send a quest to the Guild Master…"></textarea>
+      </div>
+      <button type="button" class="btn ghost attach" id="composerAttach" aria-label="Attach picture">Attach</button>
+      <input id="composerAttachInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
       <button class="btn send" id="composerSend" type="submit">Send ▶</button>
     </form>
   </div>
@@ -114,6 +119,11 @@
     <form id="questForm">
       <label class="label" for="questInput">Give Quest</label>
       <textarea id="questInput" rows="3" maxlength="2000" placeholder="What should they do?"></textarea>
+      <div id="questAttaches" class="attaches" hidden></div>
+      <div class="row attach-row">
+        <button id="attachBtn" class="btn ghost attach" type="button">Attach picture</button>
+        <input id="attachInput" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden>
+      </div>
       <div class="row"><button id="questBtn" class="btn" type="submit">▶ Give Quest</button><span id="questMsg" class="msg"></span></div>
     </form>
     <div class="label">Recent quests</div>
@@ -131,6 +141,7 @@
 <script src="js/recruit-gen.js"></script>
 <script src="js/art.js"></script>
 <script src="js/roster.js"></script>
+<script src="js/attach.js"></script>
 <script src="js/main.js"></script>
 <script src="js/app.js"></script>
 </body>

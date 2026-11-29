@@ -407,7 +407,7 @@ function renderPanel(fresh) {
   const pc = $('portrait'), pg = pc.getContext('2d'); pg.imageSmoothingEnabled = false; pg.clearRect(0, 0, pc.width, pc.height);
   pg.drawImage(charSprite(c.look, { bob: 0, blink: false, step: 0, swing: false }, false), 0, -2);
   const mine = quests.filter((q) => q.bot === c.id).slice(0, 5);
-  $('pQuests').innerHTML = mine.length ? mine.map((q) => `<li class="${normQuestStatus(q.status) === 'Done' || normQuestStatus(q.status) === 'Failed' ? 'finished' : ''}"><span>${questBadge(q.status)} ${esc(q.task)}</span><time>${esc(ago(q.finishedAt || q.ts))}</time></li>`).join('') : '<li class="empty">No quests yet.</li>';
+  $('pQuests').innerHTML = mine.length ? mine.map((q) => `<li class="${normQuestStatus(q.status) === 'Done' || normQuestStatus(q.status) === 'Failed' ? 'finished' : ''}"><span>${questBadge(q.status)} ${esc(q.task)}</span><time>${esc(ago(q.finishedAt || q.ts))}</time>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}</li>`).join('') : '<li class="empty">No quests yet.</li>';
   if (fresh) { $('questInput').value = ''; $('questInput').placeholder = `What should ${c.name} do?`; $('questMsg').textContent = ''; }
 }
 function renderLog() {
@@ -423,7 +423,7 @@ function renderLog() {
     const finished = st === 'Done' || st === 'Failed';
     const preview = finished ? (q.resultPreview || q.error || '') : '';
     const when = ago(q.finishedAt || q.ts);
-    return `<li class="${finished ? 'finished' : ''} ${st === 'Failed' ? 'failed' : ''}" data-id="${esc(q.id)}">${questBadge(st)}<b>${esc(name)}</b><span class="qtask">${esc(q.task)}</span><time>${esc(when)}</time>${preview ? `<span class="qpreview">${esc(preview)}</span>` : ''}</li>`;
+    return `<li class="${finished ? 'finished' : ''} ${st === 'Failed' ? 'failed' : ''}" data-id="${esc(q.id)}">${questBadge(st)}<b>${esc(name)}</b><span class="qtask">${esc(q.task)}</span><time>${esc(when)}</time>${preview ? `<span class="qpreview">${esc(preview)}</span>` : ''}${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}</li>`;
   }).join('');
   for (const li of $('logList').querySelectorAll('li[data-id]')) {
     li.onclick = () => {
@@ -432,15 +432,26 @@ function renderLog() {
     };
   }
 }
+const panelAttach = window.QuestAttach && QuestAttach.create({
+  textarea: $('questInput'),
+  button: $('attachBtn'),
+  input: $('attachInput'),
+  tray: $('questAttaches'),
+  dropRoot: $('questForm'),
+  onError(msg) { $('questMsg').textContent = msg; $('questMsg').classList.add('err'); },
+});
 $('questForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const task = $('questInput').value.trim(); if (!task || !selected) return;
+  const task = $('questInput').value.trim();
+  const attachmentIds = panelAttach ? panelAttach.ids() : [];
+  if ((!task && !attachmentIds.length) || !selected) return;
   const btn = $('questBtn'); btn.disabled = true; $('questMsg').classList.remove('err'); $('questMsg').textContent = 'Sending…';
   try {
-    const r = await fetch('/api/quest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: selected, task }) });
+    const r = await fetch('/api/quest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: selected, task, attachments: attachmentIds }) });
     const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || 'Failed');
     state = j.state; quests.unshift(j.quest);
     $('questInput').value = '';
+    if (panelAttach) panelAttach.clear();
     if (j.delivered === false) { $('questMsg').textContent = j.error || 'Not delivered to Grok Bot.'; $('questMsg').classList.add('err'); }
     else { $('questMsg').textContent = j.engine === 'gemini' ? 'Gemini is reading the stars… the answer will appear below.' : 'Quest sent to ' + byId[selected].name + '!'; $('questMsg').classList.remove('err'); }
     if (window.onGuildData) window.onGuildData();
