@@ -37,6 +37,9 @@ const ROSTER = [
   { id: 'gemini', name: 'Gemini', cls: 'Twin Star Oracle / Celestial Mage', engine: 'gemini', x: 272, y: 186, tagDy: -3,
     role: 'Reads the stars for answers. Runs on Google Gemini directly (not Grok Bot): give a quest and the reply lands in the Inbox.',
     look: { hair: P.silver, hairD: P.steel, hairL: P.white, hairStyle: 'pony', eye: P.cyan, outfit: 'robe', main: P.blue, mainD: P.ink, trim: P.silver, sash: P.yellow, hat: 'twinstar', stars: true, prop: 'twinorbs', cape: P.navy } },
+  { id: 'claude', name: 'Claude', cls: 'Lorekeeper / Archivist Sage', engine: 'claude', x: 214, y: 174, tagDy: -3,
+    role: 'Keeps the guild library and writes careful answers. Runs on Claude (your Pro subscription) directly: give a quest and the reply lands in the Inbox. Weekly limits apply.',
+    look: { hair: P.wood, hairD: P.woodD, hairL: P.tan, hairStyle: 'long', eye: P.amber, outfit: 'robe', main: P.clay, mainD: P.rust, trim: P.sand, sash: P.amber, hat: 'circlet', gem: P.amber, prop: 'tome', cape: P.woodD, specs: true } },
 ];
 ROSTER.forEach((r) => { r.engine = r.engine || 'grokbot'; });
 ROSTER.forEach((r) => (r.look.id = r.id));

@@ -13,7 +13,7 @@ function face(c, size = 1) { // small portrait canvas of an adventurer
   return cv;
 }
 function drawFaceInto(cv, c) { const g = cv.getContext('2d'); g.imageSmoothingEnabled = false; g.clearRect(0, 0, cv.width, cv.height); g.drawImage(charSprite(c.look, { bob: 0, blink: false, step: 0, swing: false }, false), 0, -2); }
-const engineTag = (e) => `<span class="tag ${e}">${e === 'gemini' ? 'Gemini' : e === 'cursor' ? 'Cursor' : 'Grok Bot'}</span>`;
+const engineTag = (e) => `<span class="tag ${e}">${({ gemini: 'Gemini', cursor: 'Cursor', claude: 'Claude' })[e] || 'Grok Bot'}</span>`;
 const nameOf = (id) => (byId[id] ? byId[id].name : id);
 function toast(msg, err) {
   const t = el('toast'); t.onclick = null; t.textContent = msg;
@@ -116,7 +116,7 @@ async function openQuest(q) {
     const j = await fetch('/api/results/' + q.id).then((r) => r.json()).catch(() => ({}));
     el('qmBody').innerHTML = `<div class="result parchment md">${renderMarkdown(stripHeader(j.markdown || ''))}</div>`;
     seen.add(q.id); saveSeen(); renderPills();
-  } else el('qmBody').innerHTML = `<p class="muted">${q.engine === 'gemini' ? 'Gemini is still working on this.' : 'Sent to Grok Bot — the reply arrives in that bot\'s chat.'}</p>`;
+  } else el('qmBody').innerHTML = `<p class="muted">${q.engine === 'gemini' ? 'Gemini is still working on this.' : q.engine === 'claude' ? 'Claude is still working on this.' : 'Sent to Grok Bot — the reply arrives in that bot\'s chat.'}</p>`;
 }
 function closeModal() { el('modal').hidden = true; }
 el('modal').addEventListener('click', (e) => { if (e.target === el('modal')) closeModal(); });
@@ -139,7 +139,7 @@ async function renderInbox() {
   const q = items.find((x) => x.id === inboxSel); const rd = el('inboxReader');
   if (rd.dataset.id === q.id && rd.dataset.st === q.status) return;
   rd.dataset.id = q.id; rd.dataset.st = q.status;
-  const head = `<h2>${esc(nameOf(q.bot))} reports</h2><div class="meta">${esc(q.task)}<br>${q.engine === 'gemini' ? 'Gemini' : 'Grok Bot'}${q.model ? ' · ' + esc(q.model) : ''} · ${esc(ago(q.finishedAt || q.ts))}</div>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
+  const head = `<h2>${esc(nameOf(q.bot))} reports</h2><div class="meta">${esc(q.task)}<br>${q.engine === 'gemini' ? 'Gemini' : q.engine === 'claude' ? 'Claude' : 'Grok Bot'}${q.model ? ' · ' + esc(q.model) : ''} · ${esc(ago(q.finishedAt || q.ts))}</div>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
   if (q.status === 'Failed' || q.status === 'Error') { rd.innerHTML = head + `<p class="md" style="color:var(--crimson)">This quest failed: ${esc(q.error || 'unknown error')}</p>`; }
   else {
     rd.innerHTML = head + '<div class="md">Loading…</div>';
@@ -153,12 +153,13 @@ async function renderInbox() {
 async function renderAutomations() {
   if (!autoData) autoData = await fetch('/api/automations').then((r) => r.json()).catch(() => ({ items: [], schedules: [] }));
   const box = el('autoList');
-  box.innerHTML = autoData.items.map((a) => `<div class="auto parchment"><h3>${esc(a.name)} <span class="tag ${a.engine === 'Gemini' ? 'gemini' : 'grokbot'}">${esc(a.engine)}</span><span class="ok-tag ${/missing/i.test(a.status) ? 'bad' : ''}">${esc(a.status)}</span></h3>
+  box.innerHTML = autoData.items.map((a) => `<div class="auto parchment"><h3>${esc(a.name)} <span class="tag ${({ Gemini: 'gemini', Claude: 'claude', Cursor: 'cursor' }[a.engine] || 'grokbot')}">${esc(a.engine)}</span><span class="ok-tag ${/missing|not signed/i.test(a.status) ? 'bad' : ''}">${esc(a.status)}</span></h3>
     <div class="meta">${esc(a.kind)}</div><p>${esc(a.description)}</p><div class="fields">${a.fields.map((f) => `<code>${esc(f)}</code>`).join('')}</div></div>`).join('')
     + `<div class="section-title">Schedules</div><div class="empty">No scheduled quests yet. Recurring quests (like a Monday research sweep) will live here.</div>`;
-  const grok = autoData.items.find((a) => a.engine === 'Grok Bot'), gem = autoData.items.find((a) => a.engine === 'Gemini');
+  const grok = autoData.items.find((a) => a.engine === 'Grok Bot'), gem = autoData.items.find((a) => a.engine === 'Gemini'), cla = autoData.items.find((a) => a.engine === 'Claude');
   if (grok) el('dotGrok').className = 'dot ' + (/missing/i.test(grok.status) ? 'bad' : 'ok');
   if (gem) el('dotGemini').className = 'dot ' + (/missing/i.test(gem.status) ? 'bad' : 'ok');
+  if (cla && el('dotClaude')) el('dotClaude').className = 'dot ' + (/missing|not signed/i.test(cla.status) ? 'bad' : 'ok');
 }
 
 // ── memory ───────────────────────────────────────────────────────────────────
@@ -204,11 +205,12 @@ const ENGINE_HELP = {
   grokbot: 'A real Grok Bot is summoned for them. They show “Being summoned” until they report in.',
   gemini: 'Answers straight from Google Gemini, playing their class. Ready right away.',
   cursor: 'A Cursor coding agent. Quests become pull requests and are never merged for you. Ready right away.',
+  claude: 'Answers with your Claude Pro subscription, playing their class. Ready when the weekly limit allows.',
 };
 async function openRecruitModal() {
   closeSidebar();
   const data = await fetch('/api/recruits').then((r) => r.json()).catch(() => ({ engines: [] }));
-  const engines = (data.engines && data.engines.length) ? data.engines : [{ id: 'grokbot', label: 'Grok Bot', available: true }, { id: 'gemini', label: 'Gemini', available: true }, { id: 'cursor', label: 'Cursor', available: true }];
+  const engines = (data.engines && data.engines.length) ? data.engines : [{ id: 'grokbot', label: 'Grok Bot', available: true }, { id: 'gemini', label: 'Gemini', available: true }, { id: 'cursor', label: 'Cursor', available: true }, { id: 'claude', label: 'Claude', available: true }];
   const firstOk = (engines.find((e) => e.available) || engines[0]).id;
   const box = el('modalBox');
   box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>Recruit an adventurer</h2>
@@ -333,7 +335,7 @@ el('composer').addEventListener('submit', async (e) => {
     state = j.state; quests.unshift(j.quest); input.value = ''; input.style.height = 'auto';
     if (composerAttach) composerAttach.clear();
     if (j.delivered === false) toast(j.error || 'Not delivered.', true);
-    else toast(j.engine === 'gemini' ? 'Gemini is reading the stars…' : `Quest sent to ${nameOf(target)}!`);
+    else toast(j.engine === 'gemini' ? 'Gemini is reading the stars…' : j.engine === 'claude' ? 'Claude is opening the archives…' : `Quest sent to ${nameOf(target)}!`);
     const c = byId[target]; for (let i = 0; i < 14; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 0.9 });
     renderApp();
   } catch (err) { toast('Could not send: ' + err.message, true); }
@@ -483,7 +485,7 @@ window.onRecruitSync = (list) => {
   for (const r of list) {
     const key = `recruit:${r.id}:${r.createdAt}`, failKey = key + ':failed';
     if (!recruitInit) { if (r.status === 'ready') notified.add(key); if (r.status === 'failed') notified.add(failKey); }
-    else if (r.status === 'ready' && !notified.has(key)) { notified.add(key); fresh = { title: r.engine === 'grokbot' ? `${r.name} has arrived!` : `${r.name} joined the guild!`, body: `${r.title} · ${({ gemini: 'Gemini', cursor: 'Cursor' }[r.engine] || 'Grok Bot')}`, onClick: open(r.id), tag: 'guild-hall-' + key }; }
+    else if (r.status === 'ready' && !notified.has(key)) { notified.add(key); fresh = { title: r.engine === 'grokbot' ? `${r.name} has arrived!` : `${r.name} joined the guild!`, body: `${r.title} · ${({ gemini: 'Gemini', cursor: 'Cursor', claude: 'Claude' }[r.engine] || 'Grok Bot')}`, onClick: open(r.id), tag: 'guild-hall-' + key }; }
     else if (r.status === 'failed' && !notified.has(failKey)) { notified.add(failKey); fresh = { title: `${r.name}'s summoning failed`, body: r.summonError || 'Dismiss them and try again.', err: true, onClick: open(r.id), tag: 'guild-hall-' + failKey }; }
   }
   recruitInit = true; saveNotified();

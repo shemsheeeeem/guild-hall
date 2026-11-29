@@ -218,6 +218,10 @@ function drawCharFx(c) {
     const on = Math.sin(t * 5) > 0;
     if (on) { const cx = Math.round(c.px + 10), cy = Math.round(c.py - 22); rect(ctx, cx, cy, 1, 5, P.cyan); rect(ctx, cx, cy, 1, 1, P.white); }
   }
+  if (c.id === 'claude') {
+    const x = Math.round(c.px + 9), y = Math.round(c.py - 16 + Math.sin(t * 2.4) * 2);
+    if (Math.sin(t * 2.4) > 0) { rect(ctx, x, y, 1, 1, P.amber); rect(ctx, x + 2, y - 2, 1, 1, P.sand); }
+  }
   if (c.id === 'sunny' && c.mode === 'home') glow(ctx, c.px + 2, c.py - 30, 7, '254,231,97', 0.08);
   if (c.id === 'emmie' && c.mode === 'home' && Math.sin(t * 2) > 0) { const k = Math.floor(t * 2) % 3; const nx = c.px + 9 + k * 3, ny = c.py - 22 - k * 3; rect(ctx, nx, ny, 2, 2, P.night); rect(ctx, nx + 1, ny - 4, 1, 4, P.night); rect(ctx, nx + 2, ny - 4, 1, 1, P.night); rect(ctx, nx, ny, 1, 1, P.yellow); }
 }
@@ -392,7 +396,7 @@ function renderPanel(fresh) {
   const c = byId[selected], st = statusOf(c.id), info = STATUS_INFO[st] || STATUS_INFO.Idle, bs = state.bots[c.id] || {};
   $('botView').hidden = false; $('logView').hidden = true;
   $('pName').textContent = c.name; $('pClass').textContent = c.cls; $('pRole').textContent = c.role;
-  const eng = $('pEngine'); eng.textContent = 'Engine: ' + ({ gemini: 'Gemini', cursor: 'Cursor' }[c.engine] || 'Grok Bot'); eng.className = 'engine ' + c.engine;
+  const eng = $('pEngine'); eng.textContent = 'Engine: ' + ({ gemini: 'Gemini', cursor: 'Cursor', claude: 'Claude' }[c.engine] || 'Grok Bot'); eng.className = 'engine ' + c.engine;
   $('dismissWrap').hidden = !c.recruit; $('dismissBtn').dataset.id = c.id;
   const latest = quests.find((q) => q.bot === c.id && (q.resultFile || q.status === 'Failed' || q.status === 'Error'));
   if (latest) {
@@ -453,7 +457,7 @@ $('questForm').addEventListener('submit', async (e) => {
     $('questInput').value = '';
     if (panelAttach) panelAttach.clear();
     if (j.delivered === false) { $('questMsg').textContent = j.error || 'Not delivered to Grok Bot.'; $('questMsg').classList.add('err'); }
-    else { $('questMsg').textContent = j.engine === 'gemini' ? 'Gemini is reading the stars… the answer will appear below.' : 'Quest sent to ' + byId[selected].name + '!'; $('questMsg').classList.remove('err'); }
+    else { $('questMsg').textContent = j.engine === 'gemini' ? 'Gemini is reading the stars… the answer will appear below.' : j.engine === 'claude' ? 'Claude is opening the archives… the answer will appear below.' : 'Quest sent to ' + byId[selected].name + '!'; $('questMsg').classList.remove('err'); }
     if (window.onGuildData) window.onGuildData();
     const c = byId[selected]; for (let i = 0; i < 14; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 0.9 });
     renderPanel(false);

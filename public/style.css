@@ -2,7 +2,7 @@
 @font-face { font-family: 'Pixelify Sans'; src: url('fonts/PixelifySans-VariableFont_wght.ttf') format('truetype'); font-weight: 400 700; font-display: swap; }
 :root {
   --night: #181425; --ink: #262b44; --navy: #3a4466; --slate: #5a6988; --steel: #8b9bb4; --silver: #c0cbdc;
-  --sand: #ead4aa; --tan: #e4a672; --skinD: #c28569; --wood: #b86f50; --woodD: #733e39; --plum: #3e2731;
+  --sand: #ead4aa; --tan: #e4a672; --skinD: #c28569; --wood: #b86f50; --woodD: #733e39; --plum: #3e2731; --clay: #d77643; --rust: #be4a2f;
   --amber: #feae34; --yellow: #fee761; --orange: #f77622; --crimson: #a22633; --red: #e43b44; --green: #63c74d; --sky: #0099db; --cyan: #2ce8f5; --pink: #f6757a;
   --pixel: 'Press Start 2P', monospace; --pix: 'Pixelify Sans', sans-serif;
   --sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -293,6 +293,8 @@ select { font: 15px var(--sans); color: var(--sand); background: var(--ink); bor
 /* ── recruiting ───────────────────────────────────────── */
 .tag.cursor { background: var(--ink); color: var(--cyan); box-shadow: inset 0 0 0 1px var(--cyan); }
 .engine.cursor { background: var(--ink); color: var(--cyan); }
+.tag.claude { background: var(--clay); color: #fff; }
+.engine.claude { background: var(--clay); color: #fff; }
 .pill.summon { background: var(--mauve); color: #fff; }
 .pdot.summon { background: var(--mauve); }
 .party .st i.summon { background: var(--mauve); }

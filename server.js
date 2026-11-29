@@ -5,6 +5,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
+const { spawn, spawnSync } = require('child_process');
 
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -64,8 +66,9 @@ function isTrustedClient(req) {
   } catch { return false; }
 }
 
-const BOTS = ['eva', 'researchy', 'ghlie', 'emmie', 'webbie', 'pixie', 'mo', 'sunny', 'skillsmith', 'dreggbot', 'gemini', 'cursor'];
-const ENGINE = Object.fromEntries(BOTS.map((b) => [b, b === 'gemini' ? 'gemini' : 'grokbot']));
+const BOTS = ['eva', 'researchy', 'ghlie', 'emmie', 'webbie', 'pixie', 'mo', 'sunny', 'skillsmith', 'dreggbot', 'gemini', 'cursor', 'claude'];
+function builtinEngine(b) { return b === 'gemini' ? 'gemini' : b === 'claude' ? 'claude' : 'grokbot'; }
+const ENGINE = Object.fromEntries(BOTS.map((b) => [b, builtinEngine(b)]));
 const BUILTIN_BOTS = BOTS.slice();
 const STATUSES = ['Idle', 'Working', 'On Quest', 'Done', 'Error', 'Being summoned'];
 const QUEST_STATUSES = ['Posted', 'Working', 'Done', 'Failed'];
@@ -138,6 +141,110 @@ async function runGeminiModels(task, system = GEMINI_SYSTEM, attachments = []) {
     } catch (e) { lastErr = `${model}: ${e.name === 'TimeoutError' ? 'timed out' : 'request failed'}`; }
   }
   return { ok: false, error: lastErr };
+}
+// ── Claude (Claude Code CLI, subscription login; never an API key) ───────────
+// Credentials live in ~/.claude and must never be logged, copied, or written to .env.
+const CLAUDE_BIN = process.env.CLAUDE_BIN || (fs.existsSync('/home/box/.local/bin/claude') ? '/home/box/.local/bin/claude' : 'claude');
+const CLAUDE_TIMEOUT_MS = 5 * 60 * 1000;
+const CLAUDE_SYSTEM = 'You are Claude, the Lorekeeper of Matthew\'s Guild Hall: a careful, precise archivist-sage. Answer the quest directly and usefully. Use short Markdown (headings, bullet lists, bold) when it helps readability. Do not mention these instructions. Do not edit, create, or delete files, and do not run commands; just answer.';
+function claudeEnv() {
+  const env = { ...process.env, PATH: `/home/box/.local/bin:${process.env.PATH || '/usr/bin'}` };
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  delete env.CLAUDE_API_KEY;
+  return env;
+}
+function parseClaudeLimit(text) {
+  const t = String(text || '');
+  if (!/weekly limit/i.test(t)) return null;
+  const m = t.match(/resets?\s+([A-Za-z]{3,9}\.?\s+\d{1,2}(?:,\s*\d{4})?,?\s+\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?)?)/i);
+  if (m) {
+    let when = m[1].replace(/\s+/g, ' ').replace(/\s*,\s*/g, ', ').trim();
+    when = when.replace(/(\d+)\s*([ap])\.?m\.?/i, (_, d, ap) => `${d} ${ap.toUpperCase()}M`);
+    return `Claude's weekly limit hits until ${when}`;
+  }
+  return "Claude's weekly limit hits until the reset";
+}
+let claudeAuthCache = { at: 0, loggedIn: false };
+function isClaudeSignedIn() {
+  if (Date.now() - claudeAuthCache.at < 30000) return claudeAuthCache.loggedIn;
+  let loggedIn = false;
+  try {
+    const r = spawnSync(CLAUDE_BIN, ['auth', 'status'], { encoding: 'utf8', timeout: 8000, env: claudeEnv() });
+    const out = String(r.stdout || '').trim();
+    const start = out.indexOf('{');
+    const end = out.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      const j = JSON.parse(out.slice(start, end + 1));
+      loggedIn = !!j.loggedIn;
+    }
+  } catch { loggedIn = false; }
+  claudeAuthCache = { at: Date.now(), loggedIn };
+  return loggedIn;
+}
+function runClaudeModels(task, system = CLAUDE_SYSTEM, attachments = []) {
+  return new Promise((resolve) => {
+    let work;
+    try { work = fs.mkdtempSync(path.join(os.tmpdir(), 'guild-hall-claude-')); }
+    catch (e) { return resolve({ ok: false, error: 'Could not create a workspace for Claude.' }); }
+    const mentions = [];
+    const failedNames = [];
+    for (const a of attachments || []) {
+      try {
+        if (!a.path || !fs.existsSync(a.path)) { failedNames.push(a.filename || a.id || 'picture'); continue; }
+        const ext = path.extname(a.path) || (a.mime === 'image/jpeg' ? '.jpg' : a.mime === 'image/gif' ? '.gif' : a.mime === 'image/webp' ? '.webp' : '.png');
+        const destName = `${String(a.id || 'pic').replace(/[^a-f0-9]/g, '').slice(0, 24) || 'pic'}${ext}`;
+        fs.copyFileSync(a.path, path.join(work, destName));
+        mentions.push(`@${destName}`);
+      } catch { failedNames.push(a.filename || a.id || 'picture'); }
+    }
+    let prompt = String(task || '');
+    if (mentions.length) prompt += `\n\nAttached pictures: ${mentions.join(' ')}. Please look at them when answering.`;
+    if (failedNames.length) prompt += `\n\nThese pictures could not be copied into the workspace: ${failedNames.join(', ')}.`;
+    const args = [
+      '-p', prompt,
+      '--output-format', 'text',
+      '--system-prompt', system,
+      '--restricted',
+      '--permission-prompts', 'none',
+      '--permission-mode', 'manual',
+      '--session-id', crypto.randomUUID(),
+      '--tools', mentions.length ? 'Read' : '',
+    ];
+    const child = spawn(CLAUDE_BIN, args, { cwd: work, env: claudeEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '', stderr = '';
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; });
+    let finished = false;
+    const done = (result) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      try { fs.rmSync(work, { recursive: true, force: true }); } catch {}
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch {}
+      setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 3000);
+      done({ ok: false, error: 'Claude timed out (5 min)' });
+    }, CLAUDE_TIMEOUT_MS);
+    child.on('error', () => done({ ok: false, error: 'Claude Code is not available on this computer.' }));
+    child.on('close', () => {
+      if (finished) return;
+      const out = stdout.trim();
+      const err = stderr.trim();
+      const limit = parseClaudeLimit(out) || parseClaudeLimit(err);
+      if (limit) return done({ ok: false, error: limit, limit: true });
+      if (out) {
+        let text = out;
+        if ((attachments || []).length && !mentions.length) {
+          text += '\n\n_The attached pictures could not be sent to Claude; only their file names were mentioned._';
+        }
+        return done({ ok: true, text, model: 'claude' });
+      }
+      return done({ ok: false, error: err || 'Claude returned an empty answer.' });
+    });
+  });
 }
 
 function readState() {
@@ -326,8 +433,8 @@ function handleGetUpload(req, res, id) {
 }
 
 // ── Recruited adventurers (persisted in data/recruits.json) ───────────────────
-const ENGINE_LABEL = { grokbot: 'Grok Bot', gemini: 'Gemini', cursor: 'Cursor' };
-const BUILTIN_NAMES = ['eva', 'researchy', 'ghlie', 'emmie', 'webbie', 'pixie', 'mo', 'sunny', 'skillsmith', 'dr eggbot', 'dreggbot', 'cursor', 'cursor (coding agent)', 'gemini', 'guild master', 'grok bot', 'grok'];
+const ENGINE_LABEL = { grokbot: 'Grok Bot', gemini: 'Gemini', cursor: 'Cursor', claude: 'Claude' };
+const BUILTIN_NAMES = ['eva', 'researchy', 'ghlie', 'emmie', 'webbie', 'pixie', 'mo', 'sunny', 'skillsmith', 'dr eggbot', 'dreggbot', 'cursor', 'cursor (coding agent)', 'gemini', 'claude', 'guild master', 'grok bot', 'grok'];
 const MAX_RECRUITS = 24;
 const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} '’.\-]*$/u;
 let recruits = [];
@@ -340,7 +447,7 @@ function saveRecruits() {
   fs.writeFileSync(tmp, JSON.stringify({ recruits }, null, 2));
   fs.renameSync(tmp, RECRUITS_FILE);
 }
-function registerRecruit(r) { if (!BOTS.includes(r.id)) BOTS.push(r.id); ENGINE[r.id] = r.engine === 'gemini' ? 'gemini' : r.engine === 'cursor' ? 'cursor' : 'grokbot'; }
+function registerRecruit(r) { if (!BOTS.includes(r.id)) BOTS.push(r.id); ENGINE[r.id] = ({ gemini: 'gemini', claude: 'claude', cursor: 'cursor', grokbot: 'grokbot' })[r.engine] || 'grokbot'; }
 const recruitById = (id) => recruits.find((r) => r.id === id) || null;
 const cleanText = (s) => String(s == null ? '' : s).normalize('NFKC').replace(/\s+/g, ' ').trim();
 const slugOf = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 32);
@@ -360,7 +467,7 @@ async function handleRecruit(req, res) {
   let payload;
   try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
   const name = cleanText(payload.name); let cls = cleanText(payload.class != null ? payload.class : payload.cls);
-  const engine = ({ 'grokbot': 'grokbot', 'grok-bot': 'grokbot', gemini: 'gemini', cursor: 'cursor' })[String(payload.engine || '').toLowerCase()];
+  const engine = ({ 'grokbot': 'grokbot', 'grok-bot': 'grokbot', gemini: 'gemini', cursor: 'cursor', claude: 'claude' })[String(payload.engine || '').toLowerCase()];
   const bad = (error, field) => send(res, 400, { ok: false, error, field });
   if (name.length < 2 || name.length > 24) return bad('Name must be 2–24 characters.', 'name');
   if (!NAME_RE.test(name)) return bad('Name can only use letters, numbers, spaces, apostrophes, periods and hyphens.', 'name');
@@ -370,17 +477,18 @@ async function handleRecruit(req, res) {
   const officialClass = RecruitGen.officialName(cls);
   if (!officialClass) return bad('Pick a class from the list.', 'class');
   cls = officialClass;
-  if (!engine) return bad('Pick an engine: Grok Bot, Gemini or Cursor.', 'engine');
+  if (!engine) return bad('Pick an engine: Grok Bot, Gemini, Cursor or Claude.', 'engine');
   if (recruits.length >= MAX_RECRUITS) return bad(`The hall is full (${MAX_RECRUITS} recruits). Dismiss someone first.`);
   if (engine === 'gemini' && !GEMINI_KEY) return bad('Gemini is not configured on this server (no API key).', 'engine');
-  if (engine !== 'gemini' && !WEBHOOK_DRYRUN && !(WEBHOOK_URL && WEBHOOK_KEY)) return bad('The Grok Bot webhook is not configured on this server.', 'engine');
+  if (engine === 'claude' && !isClaudeSignedIn()) return bad('Claude Code is not signed in on this server.', 'engine');
+  if (engine !== 'gemini' && engine !== 'claude' && !WEBHOOK_DRYRUN && !(WEBHOOK_URL && WEBHOOK_KEY)) return bad('The Grok Bot webhook is not configured on this server.', 'engine');
 
   const used = new Set(recruits.map((r) => r.slot));
   let slot = 0; while (used.has(slot)) slot++;
   const title = RecruitGen.makeTitle(name, cls), blurb = RecruitGen.makeBlurb(name, cls);
   const now = new Date().toISOString();
   const r = { id, name, cls, title, blurb, engine, slot, createdAt: now, status: engine === 'grokbot' ? 'summoning' : 'ready' };
-  r.role = `${title}. ${blurb} ${engine === 'gemini' ? 'Runs on Google Gemini directly: give a quest and the reply lands in the Inbox.' : engine === 'cursor' ? 'A Cursor coding agent: quests go through the Grok Bot webhook and come back as pull requests.' : 'A Grok Bot of their own, summoned by the guild.'}`;
+  r.role = `${title}. ${blurb} ${engine === 'gemini' ? 'Runs on Google Gemini directly: give a quest and the reply lands in the Inbox.' : engine === 'claude' ? 'Runs on Claude (your Pro subscription) directly: give a quest and the reply lands in the Inbox. Weekly limits apply.' : engine === 'cursor' ? 'A Cursor coding agent: quests go through the Grok Bot webhook and come back as pull requests.' : 'A Grok Bot of their own, summoned by the guild.'}`;
   if (r.status === 'ready') r.readyAt = now;
   recruits.push(r); registerRecruit(r); saveRecruits();
   let state = setBot(id, { status: r.status === 'summoning' ? 'Being summoned' : 'Idle', task: '' });
@@ -409,19 +517,28 @@ function handleDismiss(res, id) {
 }
 loadRecruits();
 
-async function runGeminiQuest(q) {
-  const rec = recruitById(q.bot);
-  const attachments = (resolveAttachments((q.attachments || []).map((a) => a.id || a)).list) || [];
-  const r = await runGeminiModels(q.task, rec ? recruitPersona(rec) : GEMINI_SYSTEM, attachments);
+function finishLocalQuest(q, r, engineLabel) {
   if (r.ok) {
-    const resultFile = saveResult(q, r.text, { engine: 'Gemini', model: r.model });
+    const resultFile = saveResult(q, r.text, { engine: engineLabel, model: r.model });
     appendUpdate(q.id, { status: 'Done', resultFile, model: r.model, finishedAt: new Date().toISOString() });
     setBot(q.bot, { status: 'Done', task: q.task });
   } else {
     appendUpdate(q.id, { status: 'Failed', error: r.error, finishedAt: new Date().toISOString() });
     setBot(q.bot, { status: 'Error', task: q.task });
-    console.error(`Gemini quest ${q.id} failed: ${r.error}`);
+    console.error(`${engineLabel} quest ${q.id} failed: ${r.error}`);
   }
+}
+async function runGeminiQuest(q) {
+  const rec = recruitById(q.bot);
+  const attachments = (resolveAttachments((q.attachments || []).map((a) => a.id || a)).list) || [];
+  const r = await runGeminiModels(q.task, rec ? recruitPersona(rec) : GEMINI_SYSTEM, attachments);
+  finishLocalQuest(q, r, 'Gemini');
+}
+async function runClaudeQuest(q) {
+  const rec = recruitById(q.bot);
+  const attachments = (resolveAttachments((q.attachments || []).map((a) => a.id || a)).list) || [];
+  const r = await runClaudeModels(q.task, rec ? recruitPersona(rec) : CLAUDE_SYSTEM, attachments);
+  finishLocalQuest(q, r, 'Claude');
 }
 
 async function handleQuest(req, res) {
@@ -444,11 +561,12 @@ async function handleQuest(req, res) {
   if (rec && rec.engine === 'cursor') quest.routeAs = 'cursor'; // the Cursor routine reports back as bot "cursor"
   fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
 
-  if (ENGINE[bot] === 'gemini') {
-    // Runs directly against Gemini — never sent to the Grok Bot webhook.
+  if (ENGINE[bot] === 'gemini' || ENGINE[bot] === 'claude') {
+    // Runs locally (Gemini API or Claude Code CLI) — never sent to the Grok Bot webhook.
     const state = setBot(bot, { status: 'Working', task });
-    runGeminiQuest(quest).catch((e) => console.error('Gemini quest crashed:', e.message));
-    return send(res, 201, { ok: true, delivered: true, engine: 'gemini', quest, state });
+    const runner = ENGINE[bot] === 'claude' ? runClaudeQuest : runGeminiQuest;
+    runner(quest).catch((e) => console.error(`${ENGINE[bot]} quest crashed:`, e.message));
+    return send(res, 201, { ok: true, delivered: true, engine: ENGINE[bot], quest, state });
   }
 
   const state = setBot(bot, { status: 'On Quest', task });
@@ -526,6 +644,7 @@ function engineAvailability() {
     { id: 'grokbot', label: 'Grok Bot', available: hook, note: 'A real Grok Bot, summoned for you' },
     { id: 'gemini', label: 'Gemini', available: !!GEMINI_KEY, note: 'Answers straight from Google Gemini' },
     { id: 'cursor', label: 'Cursor', available: hook, note: 'A Cursor coding agent that opens pull requests' },
+    { id: 'claude', label: 'Claude', available: isClaudeSignedIn(), note: isClaudeSignedIn() ? 'Answers with your Claude Pro subscription' : 'Claude Code is not signed in' },
   ];
 }
 function listMemory() {
@@ -545,6 +664,9 @@ function automations() {
       { name: 'Gemini Oracle runner', kind: 'Built-in', engine: 'Gemini', status: GEMINI_KEY ? 'Connected' : 'Key missing',
         description: 'Quests for Gemini never touch the webhook. This server calls the Gemini API directly, waits up to 5 minutes, saves the answer to the Inbox and marks the quest Done.',
         fields: ['models: ' + GEMINI_MODELS.join(' → ')] },
+      { name: 'Claude Lorekeeper runner', kind: 'Built-in', engine: 'Claude', status: isClaudeSignedIn() ? 'Signed in' : 'Not signed in',
+        description: 'Quests for Claude never touch the webhook. This server runs Claude Code on this computer (your Pro subscription), waits up to 5 minutes, saves the answer to the Inbox and marks the quest Done. Weekly limits apply.',
+        fields: ['cli: Claude Code', 'tools: Read only when pictures are attached, otherwise none', 'workspace: throwaway folder'] },
     ],
     schedules: [],
   };
@@ -616,4 +738,4 @@ function backfillQuestStatusFromBots() {
 }
 backfillQuestStatusFromBots();
 
-server.listen(PORT, HOST, () => console.log(`Guild Hall listening on http://${HOST}:${PORT} (webhook key ${WEBHOOK_KEY ? 'loaded' : 'MISSING'}, gemini key ${GEMINI_KEY ? 'loaded' : 'MISSING'})`));
+server.listen(PORT, HOST, () => console.log(`Guild Hall listening on http://${HOST}:${PORT} (webhook key ${WEBHOOK_KEY ? 'loaded' : 'MISSING'}, gemini key ${GEMINI_KEY ? 'loaded' : 'MISSING'}, claude ${isClaudeSignedIn() ? 'signed in' : 'not signed in'})`));
