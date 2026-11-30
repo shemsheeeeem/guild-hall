@@ -105,7 +105,7 @@ async function openQuest(q) {
   const box = el('modalBox');
   box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>${esc(nameOf(q.bot))}'s quest</h2>
     <div class="meta" style="color:var(--steel)">${questBadge(q.status)} · ${engineTag(q.engine)} · posted ${esc(ago(q.ts))}${q.model ? ' · ' + esc(q.model) : ''}</div>
-    <p style="font-size:16px;color:#fff">${esc(q.task)}</p>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}<div id="qmBody"></div>
+    <p class="qdetail">${esc(q.task)}</p>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}<div id="qmBody"></div>
     <div class="row"><button class="btn ghost" type="button" id="qmOpen">Open ${esc(nameOf(q.bot))}'s panel</button></div>`;
   el('modal').hidden = false;
   box.querySelector('.close').onclick = closeModal;
