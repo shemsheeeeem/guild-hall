@@ -72,7 +72,7 @@ const BOTS = ['eva', 'researchy', 'ghlie', 'emmie', 'webbie', 'pixie', 'mo', 'su
 function builtinEngine(b) { return b === 'gemini' ? 'gemini' : b === 'claude' ? 'claude' : 'grokbot'; }
 const ENGINE = Object.fromEntries(BOTS.map((b) => [b, builtinEngine(b)]));
 const BUILTIN_BOTS = BOTS.slice();
-const STATUSES = ['Idle', 'Working', 'On Quest', 'Done', 'Error', 'Being summoned'];
+const STATUSES = ['Idle', 'Working', 'On Quest', 'Done', 'Error', 'Being summoned', 'Question'];
 const QUEST_STATUSES = ['Posted', 'Working', 'Done', 'Failed'];
 const LEGACY_QUEST_STATUS = { Open: 'Posted', 'On Quest': 'Working', Error: 'Failed' };
 function normalizeQuestStatus(s) {
@@ -88,6 +88,35 @@ function questStatusFromBot(s) {
   if (s === 'Done') return 'Done';
   if (s === 'Error') return 'Failed';
   return null;
+}
+function parseQuestion(payload) {
+  if (typeof payload.question !== 'string') return { error: 'Question must be text.' };
+  const text = payload.question.trim();
+  if (!text || text.length > 500) return { error: 'Question must be 1–500 characters.' };
+  let options = [];
+  if (payload.options != null) {
+    if (!Array.isArray(payload.options)) return { error: 'Options must be a list.' };
+    if (payload.options.length > 6) return { error: 'A question can have at most 6 options.' };
+    for (const opt of payload.options) {
+      if (typeof opt !== 'string') return { error: 'Each option must be text.' };
+      const t = opt.trim();
+      if (!t || t.length > 120) return { error: 'Each option must be 1–120 characters.' };
+      options.push(t);
+    }
+  }
+  return { text, options };
+}
+function parseAnswer(payload) {
+  if (!payload || typeof payload.answer !== 'string') return { error: 'Answer must be text.' };
+  const answer = payload.answer.trim();
+  if (!answer || answer.length > 500) return { error: 'Answer must be 1–500 characters.' };
+  return { answer };
+}
+function questionHistoryOf(q) { return Array.isArray(q.questionHistory) ? q.questionHistory.slice() : []; }
+function clearQuestionPatch(q) {
+  const patch = { question: null };
+  if (q.question && q.question.answer) patch.questionHistory = questionHistoryOf(q).concat(q.question);
+  return patch;
 }
 const RESULTS = path.join(DATA, 'results');
 const MEMORY = path.join(DATA, 'memory');
@@ -713,6 +742,28 @@ async function handleStatus(req, res) {
     } else if (agentId && rec.status === 'failed' && status !== 'Error') { rec.status = 'ready'; rec.readyAt = new Date().toISOString(); delete rec.summonError; }
     saveRecruits();
   }
+  if (payload.status === 'Question') {
+    if (rec && rec.status === 'summoning') return send(res, 409, { ok: false, error: 'This adventurer is still being summoned.' });
+    const parsed = parseQuestion(payload);
+    if (parsed.error) return send(res, 400, { ok: false, error: parsed.error });
+    const qid = String(payload.questId || '').trim();
+    if (!qid) return send(res, 400, { ok: false, error: 'questId is required when asking a question.' });
+    const list = allQuests();
+    const q = list.find((x) => x.id === qid && (x.bot === bot || x.routeAs === bot));
+    if (!q) return send(res, 404, { ok: false, error: 'No such quest for this adventurer.' });
+    const qst = normalizeQuestStatus(q.status);
+    if (qst === 'Done' || qst === 'Failed') return send(res, 409, { ok: false, error: 'That quest is already finished.' });
+    const history = questionHistoryOf(q);
+    if (q.question && q.question.answer) history.push(q.question);
+    const question = { text: parsed.text, options: parsed.options, askedAt: new Date().toISOString() };
+    const patch = { question };
+    if (history.length) patch.questionHistory = history;
+    appendUpdate(q.id, patch);
+    const task = typeof payload.task === 'string' ? payload.task.slice(0, 2000) : (q.task || '');
+    const state = setBot(q.bot, { status: 'Question', task });
+    if (q.bot !== bot) setBot(bot, { status: 'Question', task });
+    return send(res, 200, { ok: true, state, quest: { ...q, ...patch }, recruit: rec ? publicRecruit(rec) : undefined });
+  }
   const state = setBot(bot, { status, ...(typeof payload.task === 'string' ? { task: payload.task.slice(0, 2000) } : {}) });
   const list = allQuests();
   const q = (payload.questId && list.find((x) => x.id === payload.questId))
@@ -732,6 +783,8 @@ async function handleStatus(req, res) {
     }
     if (patch.status === 'Done' || patch.status === 'Failed') patch.finishedAt = new Date().toISOString();
     if (typeof payload.error === 'string' && payload.error.trim()) patch.error = payload.error.slice(0, 2000);
+    const clearing = status === 'Working' || status === 'On Quest' || status === 'Done' || patch.status === 'Working' || patch.status === 'Done';
+    if (clearing && q.question) Object.assign(patch, clearQuestionPatch(q));
     if (Object.keys(patch).length) {
       appendUpdate(q.id, patch);
       updated = { ...q, ...patch };
@@ -739,6 +792,28 @@ async function handleStatus(req, res) {
     }
   }
   return send(res, 200, { ok: true, state, quest: updated, recruit: rec ? publicRecruit(rec) : undefined });
+}
+async function handleQuestAnswer(req, res, id) {
+  let payload;
+  try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+  const parsed = parseAnswer(payload);
+  if (parsed.error) return send(res, 400, { ok: false, error: parsed.error });
+  const q = allQuests().find((x) => x.id === id);
+  if (!q) return send(res, 404, { ok: false, error: 'No such quest.' });
+  if (!q.question || !q.question.text || q.question.answer) return send(res, 409, { ok: false, error: 'This quest has no open question.' });
+  const question = { text: q.question.text, options: q.question.options || [], askedAt: q.question.askedAt, answer: parsed.answer, answeredAt: new Date().toISOString() };
+  const rec = recruitById(q.bot);
+  const body = { action: 'answer', questId: q.id, bot: q.bot, question: question.text, answer: parsed.answer, task: q.task };
+  if (rec && rec.agentId) body.agentId = rec.agentId;
+  let hook = { ok: true };
+  try { hook = await postWebhook(body); } catch (e) { hook = { ok: false, error: 'webhook request failed' }; }
+  if (!hook.ok) {
+    question.answerNotifyError = String(hook.error || 'webhook request failed').slice(0, 300);
+    fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: question.answerNotifyError, failedAt: new Date().toISOString() }) + '\n');
+  }
+  appendUpdate(q.id, { status: 'Working', question });
+  const state = setBot(q.bot, { status: 'Working', task: q.task || '' });
+  return send(res, 200, { ok: true, notified: !!hook.ok, answerNotifyError: question.answerNotifyError, quest: { ...q, status: 'Working', question }, state });
 }
 
 function engineAvailability() {
@@ -806,6 +881,8 @@ const server = http.createServer(async (req, res) => {
     const up = url.pathname.match(/^\/api\/quest-uploads\/([a-f0-9]{24})$/i);
     if (up && req.method === 'GET') return handleGetUpload(req, res, up[1].toLowerCase());
     if (url.pathname === '/api/quest' && req.method === 'POST') return await handleQuest(req, res);
+    const ans = url.pathname.match(/^\/api\/quest\/([a-z0-9-]+)\/answer$/i);
+    if (ans && req.method === 'POST') return await handleQuestAnswer(req, res, ans[1]);
     if (url.pathname === '/api/status' && req.method === 'POST') return await handleStatus(req, res);
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, url.pathname);
     send(res, 405, { ok: false, error: 'Method not allowed' });

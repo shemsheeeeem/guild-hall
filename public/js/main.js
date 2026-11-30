@@ -8,7 +8,7 @@ const BG = buildBackground();
 const PROPS = buildProps();
 const BOARD_SPOT = { x: 310, y: 78 };
 const TORCHES = [{ x: 54, y: 30 }, { x: 124, y: 30 }, { x: 240, y: 30 }, { x: 270, y: 30 }];
-const STATUS_INFO = { Idle: { c: 'idle', t: 'Idle' }, Working: { c: 'working', t: 'Working' }, 'On Quest': { c: 'quest', t: 'On Quest' }, Done: { c: 'done', t: 'Done' }, Error: { c: 'error', t: 'Error' }, 'Being summoned': { c: 'summon', t: 'Being summoned' } };
+const STATUS_INFO = { Idle: { c: 'idle', t: 'Idle' }, Working: { c: 'working', t: 'Working' }, 'On Quest': { c: 'quest', t: 'On Quest' }, Done: { c: 'done', t: 'Done' }, Error: { c: 'error', t: 'Error' }, 'Being summoned': { c: 'summon', t: 'Being summoned' }, Question: { c: 'ask', t: 'Needs your answer' } };
 
 let state = { bots: {} };
 let quests = [];
@@ -295,6 +295,10 @@ function drawTagAndBubble(c) {
   if (st === 'On Quest') {
     rect(ctx, bx - 1, by, 11, 10, P.night); rect(ctx, bx, by + 1, 9, 8, P.amber); rect(ctx, bx, by + 1, 9, 1, P.yellow);
     rect(ctx, bx + 4, by + 2, 1, 4, P.crimson); rect(ctx, bx + 4, by + 7, 1, 1, P.crimson); rect(ctx, bx + 3, by + 10, 3, 1, P.night); rect(ctx, bx + 4, by + 11, 1, 1, P.night);
+  } else if (st === 'Question') {
+    rect(ctx, bx - 2, by, 13, 11, P.night); rect(ctx, bx - 1, by + 1, 11, 9, P.yellow); rect(ctx, bx - 1, by + 1, 11, 1, P.amber);
+    drawText(ctx, '?', bx + 4, by + 3, P.night);
+    rect(ctx, bx + 3, by + 10, 3, 1, P.night); rect(ctx, bx + 4, by + 11, 1, 1, P.night);
   } else if (st === 'Working') {
     // speech bubble with bouncing "…" dots
     rect(ctx, bx - 4, by + 1, 17, 10, P.night); rect(ctx, bx - 3, by + 2, 15, 8, P.white); rect(ctx, bx - 3, by + 9, 15, 1, P.silver);

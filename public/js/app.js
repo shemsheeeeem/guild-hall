@@ -69,20 +69,71 @@ function renderPills() {
 }
 
 // ── quests board ─────────────────────────────────────────────────────────────
+function questionEl(q) {
+  const question = q.question;
+  if (!question || !question.text) return null;
+  const box = document.createElement('div');
+  box.className = 'qask' + (question.answer ? ' answered' : '');
+  box.dataset.qid = q.id;
+  const who = nameOf(q.bot);
+  const opts = (question.options || []).map((opt) => `<button type="button" class="qopt" data-opt="${esc(opt)}">${esc(opt)}</button>`).join('');
+  const err = question.answerNotifyError ? `<p class="qask-err">${esc(question.answerNotifyError)}</p>` : '';
+  if (question.answer) {
+    box.innerHTML = `<div class="qask-h">Question from ${esc(who)}</div><p class="qask-q">${esc(question.text)}</p><p class="qask-a">Answered: ${esc(question.answer)}</p>${err}`;
+    return box;
+  }
+  box.innerHTML = `<div class="qask-h">Question from ${esc(who)}</div><p class="qask-q">${esc(question.text)}</p>
+    ${opts ? `<div class="qask-opts">${opts}</div>` : ''}
+    <form class="qask-form"><input maxlength="500" placeholder="Or write an answer" aria-label="Your answer"><button class="btn tiny" type="submit">Answer</button></form>
+    <p class="qask-err" hidden></p>`;
+  const send = async (answer) => {
+    const errEl = box.querySelector('.qask-err');
+    errEl.hidden = true; errEl.textContent = '';
+    box.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try {
+      const r = await fetch('/api/quest/' + encodeURIComponent(q.id) + '/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || 'Could not send that answer.');
+      await window.guildRefresh();
+    } catch (e) {
+      errEl.hidden = false; errEl.textContent = e.message;
+      box.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+    }
+  };
+  box.querySelectorAll('.qopt').forEach((b) => b.addEventListener('click', (e) => { e.stopPropagation(); send(b.textContent); }));
+  box.querySelector('form').addEventListener('submit', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    const input = box.querySelector('input');
+    const answer = input.value.trim();
+    if (!answer) { const errEl = box.querySelector('.qask-err'); errEl.hidden = false; errEl.textContent = 'Write an answer first.'; return input.focus(); }
+    send(answer);
+  });
+  box.addEventListener('click', (e) => e.stopPropagation());
+  box.addEventListener('keydown', (e) => e.stopPropagation());
+  return box;
+}
 function questCard(q) {
   const c = byId[q.bot];
   const st = normQuestStatus(q.status);
   const finished = st === 'Done' || st === 'Failed';
-  const b = document.createElement('button'); b.type = 'button';
-  b.className = 'card parchment' + (finished ? ' finished' : '');
+  const openQ = q.question && q.question.text && !q.question.answer;
+  const wrap = document.createElement('div');
+  wrap.className = 'card parchment' + (finished ? ' finished' : '') + (openQ ? ' has-question' : '');
+  const b = document.createElement('button'); b.type = 'button'; b.className = 'card-main';
   const preview = finished && (q.resultPreview || q.error) ? `<span class="qpreview">${esc(q.resultPreview || q.error)}</span>` : '';
+  const askTag = openQ ? '<span class="tag ask">Needs your answer</span>' : '';
   b.innerHTML = `<span class="who">${esc(nameOf(q.bot))}<time>${esc(ago(q.finishedAt || q.ts))}</time></span><span class="task">${esc(q.task)}</span>
-    <span class="tags">${questBadge(st)}${engineTag(q.engine)}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>${preview}${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
+    <span class="tags">${questBadge(st)}${engineTag(q.engine)}${askTag}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>${preview}${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
   if (c) b.prepend(face(c));
   b.addEventListener('click', () => openQuest(q));
-  return b;
+  wrap.append(b);
+  const ask = questionEl(q);
+  if (ask) wrap.append(ask);
+  return wrap;
 }
 function renderQuests() {
+  const drafts = new Map();
+  document.querySelectorAll('.qask input').forEach((inp) => { if (document.activeElement === inp) drafts.set(inp.closest('.qask').dataset.qid, inp.value); });
   const f = el('questFilter');
   if (f.options.length <= 1) for (const c of ROSTER) f.add(new Option(c.name, c.id));
   const list = quests.filter((q) => !f.value || q.bot === f.value);
@@ -97,6 +148,10 @@ function renderQuests() {
     if (!items.length) box.innerHTML = `<div class="empty">${id === 'colOpen' ? 'Nothing waiting.' : id === 'colQuest' ? 'No one is out on a quest.' : 'No finished quests yet.'}</div>`;
     else items.forEach((q) => box.append(questCard(q)));
   }
+  drafts.forEach((val, id) => {
+    const inp = document.querySelector(`.qask[data-qid="${CSS.escape(id)}"] input`);
+    if (inp) { inp.value = val; inp.focus(); }
+  });
   el('questCount').textContent = `${list.length} quest${list.length === 1 ? '' : 's'}`;
 }
 el('questFilter').addEventListener('change', renderQuests);
@@ -105,9 +160,13 @@ async function openQuest(q) {
   const box = el('modalBox');
   box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>${esc(nameOf(q.bot))}'s quest</h2>
     <div class="meta" style="color:var(--steel)">${questBadge(q.status)} · ${engineTag(q.engine)} · posted ${esc(ago(q.ts))}${q.model ? ' · ' + esc(q.model) : ''}</div>
-    <p class="qdetail">${esc(q.task)}</p>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}<div id="qmBody"></div>
+    <p class="qdetail">${esc(q.task)}</p>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}<div id="qmAsk"></div><div id="qmHist"></div><div id="qmBody"></div>
     <div class="row"><button class="btn ghost" type="button" id="qmOpen">Open ${esc(nameOf(q.bot))}'s panel</button></div>`;
   el('modal').hidden = false;
+  const ask = questionEl(q);
+  if (ask) el('qmAsk').append(ask);
+  const hist = q.questionHistory || [];
+  if (hist.length) el('qmHist').innerHTML = hist.map((h) => `<div class="qask answered"><div class="qask-h">Earlier question</div><p class="qask-q">${esc(h.text || '')}</p>${h.answer ? `<p class="qask-a">Answered: ${esc(h.answer)}</p>` : ''}</div>`).join('');
   box.querySelector('.close').onclick = closeModal;
   el('qmOpen').onclick = () => { closeModal(); location.hash = '#/home'; setTimeout(() => openPanel(q.bot), 50); };
   if (q.status === 'Failed' || q.status === 'Error') el('qmBody').innerHTML = `<p class="msg err">Failed: ${esc(q.error || 'unknown error')}</p>`;

@@ -107,8 +107,28 @@ select { font: 15px var(--pix); color: var(--sand); background: var(--ink); bord
 .col h3 .n { margin-left: auto; color: var(--tan); }
 .cards { display: grid; gap: 10px; }
 .card { display: grid; grid-template-columns: 30px 1fr; gap: 4px 10px; padding: 10px 12px; cursor: pointer; text-align: left; border: 0; font: inherit; width: 100%; }
+.card-main { display: grid; grid-template-columns: 30px 1fr; gap: 4px 10px; grid-column: 1 / -1; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; width: 100%; }
 .card:hover { transform: translate(-1px, -1px); box-shadow: 0 0 0 3px var(--amber), inset 0 0 0 3px var(--tan), 3px 3px 0 rgba(0,0,0,.3); }
+.card.has-question { box-shadow: 0 0 0 3px var(--yellow), inset 0 0 0 3px var(--tan); }
 .card canvas { width: 24px; height: 30px; image-rendering: pixelated; grid-row: span 2; }
+.qask { grid-column: 1 / -1; margin-top: 8px; padding: 8px; background: var(--night); color: var(--sand); box-shadow: inset 0 0 0 2px var(--amber); display: grid; gap: 8px; cursor: default; }
+.qask-h { font: 8px/1.5 var(--pixel); color: var(--yellow); }
+.qask-q, .qask-a { margin: 0; font: 15px/1.4 var(--pix); overflow-wrap: anywhere; }
+.qask-a { color: var(--amber); }
+.qask-opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.qopt { font: 13px var(--pix); color: var(--night); background: var(--amber); border: 0; padding: 6px 8px; cursor: pointer; box-shadow: inset -2px -2px 0 var(--orange), inset 2px 2px 0 var(--yellow), 0 0 0 2px var(--night); }
+.qopt:hover { background: var(--yellow); }
+.qopt:disabled, .qask-form button:disabled { opacity: .6; cursor: wait; }
+.qask-form { display: flex; gap: 8px; align-items: center; }
+.qask-form input { flex: 1; min-width: 0; font: 15px var(--pix); color: var(--sand); background: var(--ink); border: 0; padding: 8px; box-shadow: inset 0 0 0 2px var(--navy); }
+.qask-form input:focus { outline: none; box-shadow: inset 0 0 0 2px var(--amber); }
+.qask-err { margin: 0; font: 13px/1.4 var(--pix); color: var(--pink); }
+.qask-err[hidden] { display: none; }
+.tag.ask { background: var(--yellow); color: var(--night); }
+.pill.ask { background: var(--yellow); color: var(--night); }
+.party .st i.ask { background: var(--yellow); }
+#qmAsk, #qmHist { display: grid; gap: 8px; margin: 10px 0; }
+#qmAsk .qask, #qmHist .qask { color: var(--sand); }
 .card .who { font: 13px var(--pix); color: var(--crimson); display: flex; gap: 8px; align-items: center; }
 .card .who time { margin-left: auto; color: var(--woodD); font: 12px/1.3 var(--pix); }
 .card .task { font: 15px/1.45 var(--pix); color: var(--plum); overflow-wrap: anywhere; }
