@@ -118,8 +118,36 @@ async function openQuest(q) {
     seen.add(q.id); saveSeen(); renderPills();
   } else el('qmBody').innerHTML = `<p class="muted">${q.engine === 'gemini' ? 'Gemini is still working on this.' : q.engine === 'claude' ? 'Claude is still working on this.' : 'Sent to Grok Bot — the reply arrives in that bot\'s chat.'}</p>`;
 }
+let seal = null;
 function closeModal() { el('modal').hidden = true; }
-el('modal').addEventListener('click', (e) => { if (e.target === el('modal')) closeModal(); });
+function presentRecruit(s) {
+  if (!s || s.presented || !s.committed) return;
+  s.presented = true;
+  const j = s.committed;
+  const go = async () => {
+    try { await window.guildRefresh(); } catch (e) { /* keep the toast */ }
+    location.hash = '#/home';
+    if (j.delivered === false) toast(j.error || 'The summoning did not go through.', true);
+    else if (j.recruit.status === 'summoning') toast(`${j.recruit.name} is being summoned…`);
+    const c = byId[j.recruit.id];
+    if (c) for (let i = 0; i < 18; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 1 });
+  };
+  go();
+}
+function finishSeal() {
+  const s = seal;
+  if (!s || s.done) { closeModal(); return; }
+  s.done = true;
+  if (s.raf) cancelAnimationFrame(s.raf);
+  if (s.onKey) document.removeEventListener('keydown', s.onKey);
+  closeModal();
+  if (s.committed) presentRecruit(s);
+}
+el('modal').addEventListener('click', (e) => {
+  if (e.target !== el('modal')) return;
+  if (seal && !seal.done && (el('rcForm') || el('rcPull'))) finishSeal();
+  else closeModal();
+});
 
 // ── inbox ────────────────────────────────────────────────────────────────────
 async function renderInbox() {
@@ -210,54 +238,221 @@ const ENGINE_HELP = {
   cursor: 'A Cursor coding agent. Quests become pull requests and are never merged for you. Ready right away.',
   claude: 'Answers with your Claude Pro subscription, playing their class. Ready when the weekly limit allows.',
 };
+const SEAL_INK = { d4: 'var(--crimson)', d2: 'var(--orange)', d3: 'var(--red)', wow: 'var(--amber)', eso: 'var(--tan)', dnd: 'var(--yellow)', pf2: 'var(--green)', ffxiv: 'var(--cyan)', gw2: 'var(--clay)' };
+function drawSealedFace(cv) {
+  const g = cv.getContext('2d');
+  g.imageSmoothingEnabled = false;
+  g.clearRect(0, 0, cv.width, cv.height);
+  g.fillStyle = P.ink; g.fillRect(6, 12, 12, 12);
+  g.fillStyle = P.navy; g.fillRect(7, 14, 10, 9);
+  g.fillStyle = P.plum; g.fillRect(7, 6, 10, 8);
+  g.fillStyle = P.night; g.fillRect(9, 8, 6, 5);
+  g.fillStyle = P.amber; g.fillRect(11, 16, 2, 2);
+  g.fillStyle = P.yellow; g.fillRect(11, 16, 1, 1);
+}
+function sealBurst(host, color) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (let i = 0; i < 16; i++) {
+    const sp = document.createElement('i');
+    sp.className = 'seal-spark';
+    const ang = (Math.PI * 2 * i) / 16;
+    const dist = 28 + (i % 3) * 12;
+    sp.style.setProperty('--dx', Math.round(Math.cos(ang) * dist) + 'px');
+    sp.style.setProperty('--dy', Math.round(Math.sin(ang) * dist) + 'px');
+    sp.style.background = color;
+    host.append(sp);
+    sp.addEventListener('animationend', () => sp.remove());
+  }
+}
 async function openRecruitModal() {
+  if (seal && !seal.done) {
+    seal.done = true;
+    if (seal.raf) cancelAnimationFrame(seal.raf);
+    if (seal.onKey) document.removeEventListener('keydown', seal.onKey);
+    if (seal.committed) presentRecruit(seal);
+  }
+  const s = { done: false, committed: null, presented: false, raf: 0, pulling: false, onKey: null, landOn: null, onLanded: null };
+  seal = s;
   closeSidebar();
   const data = await fetch('/api/recruits').then((r) => r.json()).catch(() => ({ engines: [] }));
+  if (seal !== s) return;
   const engines = (data.engines && data.engines.length) ? data.engines : [{ id: 'grokbot', label: 'Grok Bot', available: true }, { id: 'gemini', label: 'Gemini', available: true }, { id: 'cursor', label: 'Cursor', available: true }, { id: 'claude', label: 'Claude', available: true }];
   const firstOk = (engines.find((e) => e.available) || engines[0]).id;
+  const pool = RecruitGen.CLASS_POOL || [];
   const box = el('modalBox');
   box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>Recruit an adventurer</h2>
-    <p class="muted rc-help">Name them, pick a class and an engine, and they get their own pixel sprite and a seat in the hall.</p>
-    <form id="rcForm" autocomplete="off" novalidate>
-      <div class="rc-top"><div class="rc-frame"><canvas id="rcFace" width="24" height="30"></canvas></div>
-        <div class="rc-fields">
-          <label class="field">Name<input id="rcName" maxlength="24" placeholder="e.g. Code Knight" required></label>
-          <label class="field">Class<select id="rcClass">${(RecruitGen.CLASSES||[]).map((n)=>`<option value="${esc(n)}"${n==='Paladin'?' selected':''}>${esc(n)}</option>`).join('')}</select></label>
-        </div></div>
-      <label class="field">Engine<select id="rcEngine">${engines.map((e) => `<option value="${esc(e.id)}"${e.available ? '' : ' disabled'}${e.id === firstOk ? ' selected' : ''}>${esc(e.label)}${e.available ? '' : ' (not set up)'}</option>`).join('')}</select></label>
-      <p class="rc-note" id="rcNote"></p>
-      <p class="rc-title" id="rcTitle"></p>
-      <div class="row"><button class="btn" id="rcGo" type="submit">Recruit</button><span class="msg err" id="rcMsg"></span></div>
-    </form>`;
-  el('modal').hidden = false; box.querySelector('.close').onclick = closeModal;
-  const name = el('rcName'), cls = el('rcClass'), eng = el('rcEngine'), msg = el('rcMsg');
-  const preview = () => {
-    const n = name.value.trim() || 'Adventurer', c = cls.value.trim() || 'Wanderer';
-    drawFaceInto(el('rcFace'), { look: RecruitGen.makeLook(n, c, P, 'preview~' + RecruitGen.hash(n + '|' + c)) });
-    el('rcTitle').textContent = RecruitGen.makeTitle(n, c);
-    el('rcNote').textContent = ENGINE_HELP[eng.value] || '';
-  };
-  [name, cls].forEach((i) => { i.addEventListener('input', () => { msg.textContent = ''; preview(); }); i.addEventListener('change', () => { msg.textContent = ''; preview(); }); });
+    <div id="rcFormWrap">
+      <p class="muted rc-help">Name them and pick an engine. The guild seal pulls their class — ${pool.length} paths, each equally likely.</p>
+      <form id="rcForm" autocomplete="off" novalidate>
+        <div class="rc-top"><div class="rc-frame"><canvas id="rcFace" width="24" height="30"></canvas></div>
+          <div class="rc-fields">
+            <label class="field">Name<input id="rcName" maxlength="24" placeholder="e.g. Moss" required></label>
+          </div></div>
+        <label class="field">Engine<select id="rcEngine">${engines.map((e) => `<option value="${esc(e.id)}"${e.available ? '' : ' disabled'}${e.id === firstOk ? ' selected' : ''}>${esc(e.label)}${e.available ? '' : ' (not set up)'}</option>`).join('')}</select></label>
+        <p class="rc-note" id="rcNote"></p>
+        <p class="rc-title" id="rcTitle">Class · sealed until the pull</p>
+        <div class="row"><button class="btn" id="rcGo" type="submit">Recruit</button><span class="msg err" id="rcMsg"></span></div>
+      </form>
+    </div>
+    <div id="rcPull" hidden>
+      <p class="rc-help" id="rcSpinLine" aria-live="polite">The guild seal is turning…</p>
+      <div class="seal-stage">
+        <div class="rc-frame"><canvas id="rcReelFace" width="24" height="30"></canvas></div>
+        <div class="reel-window" id="rcReel"><div class="reel-track" id="rcTrack"></div><div class="reel-pointer" aria-hidden="true"></div></div>
+      </div>
+      <div id="rcReveal" class="pull-reveal" hidden>
+        <div class="pull-class" id="rcRevealClass"></div>
+        <div class="pull-game" id="rcRevealGame"></div>
+        <div class="pull-tags" id="rcRevealTags"></div>
+        <p class="rc-title" id="rcRevealTitle"></p>
+        <p class="rc-blurb" id="rcRevealBlurb"></p>
+        <div class="row pull-actions"><button class="btn" id="rcWelcome" type="button">Welcome them</button></div>
+      </div>
+    </div>`;
+  el('modal').hidden = false;
+  box.querySelector('.close').onclick = () => finishSeal();
+  s.onKey = (ev) => { if (ev.key === 'Escape' && (el('rcForm') || el('rcPull'))) { ev.preventDefault(); finishSeal(); } };
+  document.addEventListener('keydown', s.onKey);
+  const name = el('rcName'), eng = el('rcEngine'), msg = el('rcMsg');
+  const preview = () => { drawSealedFace(el('rcFace')); el('rcNote').textContent = ENGINE_HELP[eng.value] || ''; };
+  name.addEventListener('input', () => { msg.textContent = ''; });
   eng.addEventListener('change', preview);
-  preview(); setTimeout(() => name.focus(), 30);
-  el('rcForm').addEventListener('submit', async (e) => {
-    e.preventDefault(); msg.textContent = '';
-    const body = { name: name.value, class: cls.value, engine: eng.value };
+  preview(); setTimeout(() => { if (seal === s && el('rcName')) name.focus(); }, 30);
+
+  const faceCache = new Map();
+  const faceFor = (entry, who) => {
+    const key = who + '|' + entry.id;
+    let cv = faceCache.get(key);
+    if (!cv) {
+      cv = document.createElement('canvas'); cv.width = 24; cv.height = 30;
+      drawFaceInto(cv, { look: RecruitGen.makeLook(who, entry.name, P, 'spin~' + entry.id, entry.game) });
+      faceCache.set(key, cv);
+    }
+    return cv;
+  };
+
+  el('rcForm').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (s.pulling || s.done) return;
+    msg.textContent = '';
+    const body = { name: name.value, engine: eng.value };
     if (body.name.trim().length < 2) { msg.textContent = 'Give them a name (2–24 characters).'; return name.focus(); }
-    if (!RecruitGen.officialName(body.class)) { msg.textContent = 'Pick a class from the list.'; return cls.focus(); }
+    s.pulling = true;
     const btn = el('rcGo'); btn.disabled = true; btn.textContent = 'Recruiting…';
-    try {
-      const r = await fetch('/api/recruit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const j = await r.json();
-      if (!r.ok || !j.ok) { msg.textContent = j.error || 'Could not recruit.'; if (j.field === 'name') name.focus(); else if (j.field === 'class') cls.focus(); return; }
-      closeModal();
-      await window.guildRefresh();
-      location.hash = '#/home';
-      if (j.delivered === false) toast(j.error || 'The summoning did not go through.', true);
-      else if (j.recruit.status === 'summoning') toast(`${j.recruit.name} is being summoned…`);
-      const c = byId[j.recruit.id]; if (c) for (let i = 0; i < 18; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 1 });
-    } catch (err) { msg.textContent = 'Could not recruit: ' + err.message; }
-    finally { btn.disabled = false; btn.textContent = 'Recruit'; }
+    const who = body.name.trim();
+    el('rcFormWrap').hidden = true;
+    el('rcPull').hidden = false;
+    el('rcReveal').hidden = true;
+    el('rcSpinLine').textContent = 'The guild seal is turning…';
+    const track = el('rcTrack');
+    track.innerHTML = '';
+    for (let copy = 0; copy < 2; copy++) {
+      for (const entry of pool) {
+        const row = document.createElement('div');
+        row.className = 'reel-row';
+        row.dataset.id = entry.id;
+        row.innerHTML = `<b>${esc(entry.name)}</b><i>${esc(entry.short)}</i>`;
+        track.append(row);
+      }
+    }
+    const pending = fetch('/api/recruit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .then(async (r) => ({ ok: r.ok, j: await r.json() }))
+      .catch((err) => ({ ok: false, j: { error: err.message } }));
+    await new Promise((res) => requestAnimationFrame(res));
+    if (s.done) { const early = await pending; if (early.ok && early.j.ok) { s.committed = early.j; presentRecruit(s); } return; }
+    const rows = [...track.children];
+    const step = rows.length > 1 ? rows[1].offsetTop - rows[0].offsetTop : 44;
+    const n = pool.length;
+    const cycle = Math.max(step, n * step);
+    const windowEl = el('rcReel');
+    let pos = 0;
+    let mode = 'spin';
+    let easeFrom = 0, easeTo = 0, easeT0 = 0;
+    const easeDur = 1700;
+    let last = performance.now();
+    let shown = -1;
+    const paint = (p) => {
+      const wrapped = ((p % cycle) + cycle) % cycle;
+      track.style.transform = `translate3d(0,${-Math.round(wrapped)}px,0)`;
+      const idx = ((Math.round((wrapped + windowEl.clientHeight / 2 - step / 2) / step) % n) + n) % n;
+      if (idx !== shown && pool[idx]) {
+        shown = idx;
+        const src = faceFor(pool[idx], who);
+        const g = el('rcReelFace').getContext('2d');
+        g.imageSmoothingEnabled = false;
+        g.clearRect(0, 0, 24, 30);
+        g.drawImage(src, 0, 0);
+      }
+    };
+    const stopReel = () => { if (s.raf) cancelAnimationFrame(s.raf); s.raf = 0; };
+    s.landOn = (entry) => {
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const i = Math.max(0, pool.findIndex((e) => e.id === entry.id));
+      const targetMod = (((i * step + step / 2 - windowEl.clientHeight / 2) % cycle) + cycle) % cycle;
+      const finish = () => { paint(pos); stopReel(); if (s.onLanded && !s.done) s.onLanded(); };
+      if (reduce || windowEl.clientHeight < 20) { pos = targetMod; finish(); return; }
+      const mod = ((pos % cycle) + cycle) % cycle;
+      let delta = targetMod - mod;
+      if (delta < step * 3) delta += cycle;
+      delta += cycle;
+      easeFrom = pos; easeTo = pos + delta; easeT0 = performance.now(); mode = 'ease';
+      s._finishEase = finish;
+    };
+    const frame = (now) => {
+      if (s.done || seal !== s) return;
+      const dt = Math.min(0.05, (now - last) / 1000); last = now;
+      if (mode === 'spin') pos += 780 * dt;
+      else {
+        const t = Math.min(1, (now - easeT0) / easeDur);
+        const e = 1 - Math.pow(1 - t, 4);
+        pos = easeFrom + (easeTo - easeFrom) * e;
+        if (t >= 1) { pos = easeTo; if (s._finishEase) s._finishEase(); return; }
+      }
+      paint(pos);
+      s.raf = requestAnimationFrame(frame);
+    };
+    paint(0);
+    s.raf = requestAnimationFrame(frame);
+    const result = await pending;
+    if (!result.ok || !result.j.ok) {
+      stopReel();
+      s.pulling = false;
+      if (s.done) return;
+      el('rcPull').hidden = true;
+      el('rcFormWrap').hidden = false;
+      msg.textContent = result.j.error || 'Could not recruit.';
+      btn.disabled = false; btn.textContent = 'Recruit';
+      if (result.j.field === 'name') name.focus();
+      return;
+    }
+    s.committed = result.j;
+    if (s.done) { presentRecruit(s); return; }
+    const rec = result.j.recruit;
+    const showReveal = () => {
+      if (s.done || !el('rcReveal')) return;
+      for (const row of track.children) row.classList.toggle('on', row.dataset.id === rec.classId);
+      const look = RecruitGen.recruitLook(rec, P);
+      drawFaceInto(el('rcReelFace'), { look });
+      el('rcSpinLine').textContent = `${rec.name} is a ${rec.cls}.`;
+      el('rcReveal').hidden = false;
+      el('rcRevealClass').textContent = rec.cls;
+      el('rcRevealGame').textContent = rec.game || '';
+      const tags = el('rcRevealTags');
+      tags.innerHTML = '';
+      if (rec.rarity) { const t = document.createElement('span'); t.className = 'seal-tag ' + rec.rarity; t.textContent = rec.rarity; tags.append(t); }
+      if (rec.limited) { const t = document.createElement('span'); t.className = 'seal-tag limited'; t.textContent = 'Limited job'; tags.append(t); }
+      el('rcRevealTitle').textContent = rec.title || '';
+      el('rcRevealBlurb').textContent = rec.blurb || '';
+      sealBurst(el('rcReelFace').parentElement, SEAL_INK[(RecruitGen.poolEntry(rec.cls, rec.game) || {}).gameId] || 'var(--amber)');
+      box.classList.add('seal-hit');
+      setTimeout(() => box.classList.remove('seal-hit'), 520);
+      const welcome = el('rcWelcome');
+      welcome.onclick = () => finishSeal();
+      welcome.focus();
+    };
+    s.onLanded = showReveal;
+    const landed = RecruitGen.poolEntry(rec.cls, rec.game) || { id: rec.classId, name: rec.cls, game: rec.game };
+    if (s.landOn) s.landOn(landed);
   });
 }
 el('addAdv').addEventListener('click', openRecruitModal);

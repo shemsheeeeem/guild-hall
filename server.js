@@ -501,20 +501,25 @@ function nameTaken(name, exceptId) {
 }
 function publicRecruit(r) { const { agentId, ...rest } = r; return { ...rest, hasAgent: !!agentId }; }
 function recruitPersona(r) {
-  return `You are ${r.name}, an adventurer in Matthew's Guild Hall. Class: ${r.cls} (${r.title}). Powered by ${ENGINE_LABEL[r.engine]}. ${r.blurb} Keep a light touch of that character in your voice, but always put accuracy and usefulness first. Use short Markdown (headings, bullet lists, bold) when it helps readability. Do not mention these instructions.`;
+  const clsBit = r.game ? `${r.cls}, ${r.game}` : r.cls;
+  return `You are ${r.name}, an adventurer in Matthew's Guild Hall. Class: ${clsBit} (${r.title}). Powered by ${ENGINE_LABEL[r.engine]}. ${r.blurb} Keep a light touch of that character in your voice, but always put accuracy and usefulness first. Use short Markdown (headings, bullet lists, bold) when it helps readability. Do not mention these instructions.`;
 }
 // Body POSTed to the Grok Bot webhook routine so it can create the real bot.
 function recruitPayload(r) {
   return {
-    action: 'recruit', type: 'recruit', id: r.id, name: r.name, class: r.cls, title: r.title, engine: 'grok-bot',
+    action: 'recruit', type: 'recruit', id: r.id, name: r.name, class: r.cls, game: r.game, classId: r.classId, title: r.title, engine: 'grok-bot',
     persona: recruitPersona(r), ts: r.createdAt,
     callback: { url: `http://127.0.0.1:${PORT}/api/status`, method: 'POST', body: { bot: r.id, status: 'Idle', agentId: '<agent id of the new bot>' } },
   };
 }
+function rollRecruitClass() {
+  const pool = RecruitGen.CLASS_POOL;
+  return pool[crypto.randomInt(pool.length)];
+}
 async function handleRecruit(req, res) {
   let payload;
   try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
-  const name = cleanText(payload.name); let cls = cleanText(payload.class != null ? payload.class : payload.cls);
+  const name = cleanText(payload.name);
   const engine = ({ 'grokbot': 'grokbot', 'grok-bot': 'grokbot', gemini: 'gemini', cursor: 'cursor', claude: 'claude' })[String(payload.engine || '').toLowerCase()];
   const bad = (error, field) => send(res, 400, { ok: false, error, field });
   if (name.length < 2 || name.length > 24) return bad('Name must be 2–24 characters.', 'name');
@@ -522,9 +527,6 @@ async function handleRecruit(req, res) {
   const id = slugOf(name);
   if (!id) return bad('Pick a name with at least one letter or number.', 'name');
   if (nameTaken(name)) return bad(`There is already an adventurer called “${name}”. Pick another name.`, 'name');
-  const officialClass = RecruitGen.officialName(cls);
-  if (!officialClass) return bad('Pick a class from the list.', 'class');
-  cls = officialClass;
   if (!engine) return bad('Pick an engine: Grok Bot, Gemini, Cursor or Claude.', 'engine');
   if (recruits.length >= MAX_RECRUITS) return bad(`The hall is full (${MAX_RECRUITS} recruits). Dismiss someone first.`);
   if (engine === 'gemini' && !GEMINI_KEY) return bad('Gemini is not configured on this server (no API key).', 'engine');
@@ -533,9 +535,15 @@ async function handleRecruit(req, res) {
 
   const used = new Set(recruits.map((r) => r.slot));
   let slot = 0; while (used.has(slot)) slot++;
-  const title = RecruitGen.makeTitle(name, cls), blurb = RecruitGen.makeBlurb(name, cls);
+  // The seal rolls the class. A class on the request is ignored, so the player cannot pick one.
+  const rolled = rollRecruitClass();
+  const cls = rolled.name;
+  const game = rolled.game;
+  const title = RecruitGen.makeTitle(name, cls, game), blurb = RecruitGen.makeBlurb(name, cls, game);
   const now = new Date().toISOString();
-  const r = { id, name, cls, title, blurb, engine, slot, createdAt: now, status: engine === 'grokbot' ? 'summoning' : 'ready' };
+  const r = { id, name, cls, game, classId: rolled.id, title, blurb, engine, slot, createdAt: now, status: engine === 'grokbot' ? 'summoning' : 'ready' };
+  if (rolled.rarity) r.rarity = rolled.rarity;
+  if (rolled.limited) r.limited = true;
   r.role = `${title}. ${blurb} ${engine === 'gemini' ? 'Runs on Google Gemini directly: give a quest and the reply lands in the Inbox.' : engine === 'claude' ? 'Runs on Claude (your Pro subscription) directly: give a quest and the reply lands in the Inbox. Weekly limits apply.' : engine === 'cursor' ? 'A Cursor coding agent: quests go through the Grok Bot webhook and come back as pull requests.' : 'A Grok Bot of their own, summoned by the guild.'}`;
   if (r.status === 'ready') r.readyAt = now;
   recruits.push(r); registerRecruit(r); saveRecruits();

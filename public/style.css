@@ -312,14 +312,40 @@ select { font: 15px var(--pix); color: var(--sand); background: var(--ink); bord
 .rc-top { display: flex; gap: 16px; align-items: flex-start; }
 .rc-fields { flex: 1; min-width: 0; }
 .rc-fields .field:first-child { margin-top: 0; }
-.rc-frame { width: 96px; height: 120px; flex: none; background: var(--navy); box-shadow: inset 0 0 0 3px var(--night), inset 0 0 0 6px var(--amber), inset 0 -30px 0 var(--woodD); display: grid; place-items: center; }
-#rcFace { width: 72px; height: 90px; image-rendering: pixelated; }
+.rc-frame { position: relative; width: 96px; height: 120px; flex: none; background: var(--navy); box-shadow: inset 0 0 0 3px var(--night), inset 0 0 0 6px var(--amber), inset 0 -30px 0 var(--woodD); display: grid; place-items: center; }
+#rcFace, #rcReelFace { width: 72px; height: 90px; image-rendering: pixelated; }
 .rc-note { font: 14px/1.45 var(--pix); color: var(--steel); margin: 0 0 8px; min-height: 2.9em; }
 .rc-title { font: 9px/1.6 var(--pixel); color: var(--amber); margin: 0 0 4px; }
+.seal-stage { display: grid; grid-template-columns: 96px 1fr; gap: 14px; align-items: center; }
+.reel-window { position: relative; height: 132px; overflow: hidden; background: var(--night); box-shadow: inset 0 0 0 3px var(--navy), inset 0 0 0 6px var(--amber); }
+.reel-window::before, .reel-window::after { content: ''; position: absolute; left: 0; right: 0; height: 22px; z-index: 1; pointer-events: none; }
+.reel-window::before { top: 0; background: linear-gradient(180deg, var(--night), transparent); }
+.reel-window::after { bottom: 0; background: linear-gradient(0deg, var(--night), transparent); }
+.reel-track { position: absolute; left: 0; right: 0; top: 0; }
+.reel-row { height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 12px; }
+.reel-row b { font: 13px/1.2 var(--pix); color: var(--sand); }
+.reel-row i { font: 12px/1.2 var(--pix); font-style: normal; color: var(--steel); }
+.reel-row.on b { color: var(--yellow); }
+.reel-pointer { position: absolute; left: 6px; right: 6px; top: 50%; height: 44px; transform: translateY(-50%); box-shadow: inset 0 0 0 3px var(--yellow); pointer-events: none; z-index: 2; }
+.pull-reveal { position: relative; display: grid; justify-items: center; text-align: center; gap: 6px; margin-top: 14px; }
+.pull-class { font: 12px/1.5 var(--pixel); color: var(--yellow); text-shadow: 2px 2px 0 var(--crimson); }
+.pull-game { font: 16px/1.3 var(--pix); color: var(--sand); }
+.pull-tags { display: flex; gap: 6px; min-height: 0; }
+.pull-tags:empty { display: none; }
+.seal-tag { font: 8px/1.4 var(--pixel); padding: 4px 6px; text-transform: uppercase; }
+.seal-tag.rare { background: var(--yellow); color: var(--night); }
+.seal-tag.uncommon { background: var(--sky); color: var(--night); }
+.seal-tag.limited { background: var(--plum); color: var(--sand); }
+.rc-blurb { font: 15px/1.45 var(--pix); color: var(--silver); margin: 0; max-width: 46ch; }
+.pull-actions { justify-content: center; }
+.seal-spark { position: absolute; left: 50%; top: 46px; width: 4px; height: 4px; pointer-events: none; animation: seal-spark 680ms steps(5, end) forwards; }
+@keyframes seal-spark { from { transform: translate(0, 0); opacity: 1; } to { transform: translate(var(--dx), var(--dy)); opacity: 0; } }
+.modal-box.seal-hit { box-shadow: inset 0 0 0 4px var(--amber); }
+@media (prefers-reduced-motion: reduce) { .seal-spark { display: none; } }
 .modal-box input, .modal-box select { font: 16px var(--pix); }
 .modal-box input:focus, .modal-box select:focus { outline: none; box-shadow: inset 0 0 0 2px var(--amber); }
 .modal-box select option:disabled { color: var(--slate); }
-@media (max-width: 480px) { .rc-top { flex-direction: column; align-items: center; } .rc-fields { width: 100%; } }
+@media (max-width: 480px) { .rc-top { flex-direction: column; align-items: center; } .rc-fields { width: 100%; } .seal-stage { grid-template-columns: 1fr; justify-items: center; } .pull-class { font-size: 10px; } }
 
 /* Quest picture attachments */
 .attaches { margin: 8px 0 0; }

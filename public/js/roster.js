@@ -56,8 +56,8 @@ function recruitEntry(rec) {
   const [x, y] = recruitSpot(rec.slot | 0);
   const ascii = String(rec.name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’]/g, "'");
   return {
-    id: rec.id, name: rec.name, tag: ascii.length > 12 ? ascii.slice(0, 11) + '.' : ascii, cls: rec.title || rec.cls, x, y, tagDy: 0,
+    id: rec.id, name: rec.name, tag: ascii.length > 12 ? ascii.slice(0, 11) + '.' : ascii, cls: rec.game ? `${rec.cls} · ${rec.game}` : (rec.title || rec.cls), x, y, tagDy: 0,
     engine: rec.engine, role: rec.role || '', recruit: true,
-    look: RecruitGen.makeLook(rec.name, rec.cls, P, rec.id + '~' + RecruitGen.hash(rec.cls + '|' + rec.createdAt)),
+    look: RecruitGen.recruitLook(rec, P),
   };
 }

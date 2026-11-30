@@ -141,7 +141,7 @@ function drawCharacter(g, L, f) {
   // head
   B(4, 5, 8, 7, skin); B(5, 12, 6, 1, skin); B(11, 7, 1, 4, skinD);
   const hair = L.hair, hairD = L.hairD;
-  if (L.hat !== 'hood' && L.hat !== 'helmet') {
+  if (L.hat !== 'hood' && L.hat !== 'helmet' && L.hairStyle !== 'bald') {
     B(4, 3, 8, 1, hair); B(3, 4, 10, 2, hair); B(4, 6, 1, 1, hair); B(7, 6, 2, 1, hair); B(11, 6, 1, 1, hair); B(5, 4, 3, 1, L.hairL || hair);
     B(3, 5, 1, 1, hairD); B(12, 5, 1, 1, hairD);
     const hs = L.hairStyle;
@@ -191,6 +191,20 @@ function drawCharacter(g, L, f) {
       B(2, 0, 4, 1, P.white); B(2, 1, 5, 1, P.white); B(2, 2, 3, 1, P.silver);
       B(5, 2, 1, 1, P.cyan); B(2, 3, 2, 1, P.silver); B(2, 4, 1, 1, P.steel);
       break;
+    case 'antler':
+      B(2, 3, 2, 1, P.wood); B(1, 2, 1, 1, P.tan); B(0, 1, 1, 1, P.woodD);
+      B(12, 3, 2, 1, P.wood); B(14, 2, 1, 1, P.tan); B(15, 1, 1, 1, P.woodD);
+      B(6, 4, 4, 1, P.woodD);
+      break;
+    case 'wide':
+      B(1, 4, 14, 2, hc || P.woodD); B(3, 1, 10, 3, hd || P.wood); B(5, 0, 6, 1, P.amber); B(7, 2, 2, 1, P.yellow);
+      break;
+    case 'fedora':
+      B(2, 4, 12, 1, hd || P.ink); B(4, 1, 8, 3, hc || P.navy); B(5, 0, 6, 1, P.slate); B(11, 2, 2, 1, P.silver);
+      break;
+    case 'headband':
+      B(3, 5, 10, 1, hc || P.red); B(3, 6, 1, 2, hd || P.crimson); B(12, 6, 1, 1, hd || P.crimson); B(7, 5, 2, 1, P.yellow);
+      break;
   }
 
   switch (L.prop) {
@@ -238,6 +252,107 @@ function drawCharacter(g, L, f) {
       B(0, 13, 4, 7, P.steel); B(0, 13, 4, 1, P.silver); B(1, 14, 2, 5, L.trim || P.blue); B(1, 15, 2, 1, P.yellow); B(1, 17, 2, 1, P.yellow);
       B(13, 8, 1, 11, P.silver); B(13, 7, 1, 1, P.white); B(14, 9, 1, 9, P.steel); B(11, 19, 5, 1, P.amber); B(13, 20, 1, 3, P.woodD);
       break;
+    // Original recruit props. Simple hall pixels — not traced from any game.
+    case 'javelin':
+      R(14, 4 + b, 1, 16 - b, P.wood); B(13, 2, 3, 3, P.steel); B(14, 1, 1, 1, P.white); B(15, 8, 2, 3, P.greenD); break;
+    case 'claws':
+      B(12, 16, 1, 3, P.silver); B(14, 16, 1, 3, P.steel); B(16, 16, 1, 2, P.silver); B(12, 19, 5, 1, P.woodD); break;
+    case 'greatsword':
+      B(13, 6, 2, 14, P.silver); B(13, 5, 2, 1, P.white); B(14, 7, 1, 12, P.steel); B(10, 18, 7, 2, P.night); B(13, 20, 2, 3, P.woodD); break;
+    case 'twinaxes':
+      B(12, 14, 1, 6, P.woodD); B(11, 13, 3, 2, P.steel); B(15, 15, 1, 5, P.wood); B(14, 14, 3, 2, P.slate); break;
+    case 'totem':
+      R(14, 4 + b, 1, 18 - b, P.wood); B(13, 2, 3, 3, P.greenD); B(12, 3, 1, 1, P.amber); B(16, 3, 1, 1, P.amber); B(14, 6, 1, 2, P.woodD); break;
+    case 'bones':
+      B(12, 14, 4, 1, P.sand); B(13, 15, 1, 3, P.sand); B(15, 15, 1, 2, P.skinD); B(12, 13, 2, 2, P.sand); B(14, 12, 1, 1, P.white); B(12, 18, 3, 1, P.sand); break;
+    case 'mace':
+      B(13, 12, 1, 8, P.woodD); B(11, 10, 5, 3, P.steel); B(12, 10, 3, 1, P.silver); B(13, 9, 1, 1, P.amber); break;
+    case 'wand':
+      B(13, 12, 1, 8, P.wood); B(13, 11, 1, 1, L.orb || P.cyan); B(12, 10, 1, 1, P.white); B(14, 12, 1, 1, P.amber); break;
+    case 'flail':
+      B(13, 12, 1, 6, P.woodD); B(14, 10, 1, 1, P.silver); B(15, 8, 2, 2, P.slate); B(15, 8, 1, 1, P.white); break;
+    case 'crossbow':
+      B(11, 15, 6, 2, P.wood); B(12, 13, 1, 5, P.woodD); B(16, 14, 1, 4, P.steel); B(14, 15, 2, 1, P.silver); break;
+    case 'fists':
+      B(0, 16, 3, 2, P.sand); B(0, 18, 2, 1, P.tan); B(13, 16, 3, 2, P.sand); B(15, 18, 2, 1, P.woodD); break;
+    case 'fetish':
+      B(12, 14, 3, 4, P.woodD); B(13, 13, 1, 1, P.green); B(12, 15, 1, 1, P.sand); B(14, 16, 1, 1, P.red); B(13, 18, 1, 2, P.wood); break;
+    case 'handorb':
+      B(12, 15, 4, 4, L.orb || P.violet); B(13, 15, 1, 1, P.white); B(12, 18, 4, 1, P.silver); break;
+    case 'greataxe':
+      B(14, 8, 1, 14, P.woodD); B(11, 6, 5, 4, P.steel); B(12, 6, 3, 1, P.silver); B(16, 7, 2, 3, P.slate); B(10, 8, 1, 2, P.slate); break;
+    case 'rifle':
+      B(10, 14, 8, 2, P.woodD); B(16, 13, 3, 1, P.steel); B(12, 16, 1, 3, P.wood); B(14, 14, 2, 1, P.slate); break;
+    case 'grimoire':
+      B(11, 14, 5, 6, P.ink); B(15, 14, 1, 6, P.green); B(12, 15, 2, 1, P.violet); B(12, 17, 2, 1, P.green); B(11, 14, 5, 1, P.plum); break;
+    case 'flamesword':
+      B(13, 8, 1, 11, P.silver); B(14, 9, 1, 8, P.orange); B(15, 10, 1, 4, P.yellow); B(11, 18, 5, 1, P.crimson); B(13, 19, 1, 2, P.woodD); break;
+    case 'sickle':
+      B(13, 14, 1, 7, P.woodD); B(12, 12, 3, 1, P.silver); B(14, 11, 2, 2, P.steel); B(15, 10, 1, 1, P.white); break;
+    case 'scythe':
+      R(14, 2 + b, 1, 20 - b, P.woodD); B(10, 1, 4, 1, P.steel); B(9, 2, 2, 2, P.silver); B(8, 4, 2, 1, P.slate); break;
+    case 'horn':
+      B(12, 15, 5, 2, P.sand); B(16, 14, 2, 2, P.tan); B(12, 14, 2, 1, P.woodD); B(13, 16, 3, 1, P.amber); break;
+    case 'banner':
+      R(14, 2 + b, 1, 20 - b, P.woodD); B(15, 3, 4, 6, L.trim || P.crimson); B(15, 3, 4, 1, P.amber); B(18, 5, 1, 3, P.yellow); break;
+    case 'shortsword':
+      B(13, 12, 1, 8, P.silver); B(14, 13, 1, 6, P.steel); B(12, 18, 3, 1, P.amber); B(13, 19, 1, 2, P.woodD); break;
+    case 'pactblade':
+      B(13, 10, 1, 10, P.violet); B(14, 11, 1, 8, P.plum); B(13, 9, 1, 1, P.mauve); B(11, 18, 4, 1, P.night); B(13, 19, 1, 2, P.ink); break;
+    case 'towershield':
+      B(-1, 12, 5, 10, P.steel); B(-1, 12, 5, 1, P.silver); B(0, 14, 3, 6, L.trim || P.blue); B(1, 16, 1, 2, P.yellow); break;
+    case 'pistol':
+      B(12, 16, 4, 2, P.woodD); B(12, 15, 2, 1, P.steel); B(15, 16, 2, 1, P.slate); B(13, 17, 1, 2, P.wood); break;
+    case 'gear':
+      B(12, 14, 5, 5, P.steel); B(13, 15, 3, 3, P.slate); B(14, 16, 1, 1, P.amber); B(14, 13, 1, 1, P.silver); B(14, 19, 1, 1, P.silver); B(11, 16, 1, 1, P.silver); B(17, 16, 1, 1, P.silver); break;
+    case 'spyglass':
+      B(12, 15, 5, 2, P.woodD); B(16, 15, 2, 2, P.amber); B(12, 15, 1, 1, P.sky); B(11, 16, 1, 2, P.wood); break;
+    case 'rapier':
+      B(13, 8, 1, 12, P.silver); B(13, 7, 1, 1, P.white); B(12, 18, 3, 1, P.yellow); B(13, 19, 1, 3, P.night); break;
+    case 'rune':
+      B(12, 14, 4, 5, P.slate); B(13, 15, 2, 1, P.cyan); B(13, 17, 2, 1, P.cyan); B(14, 16, 1, 1, P.white); break;
+    case 'wisp':
+      B(14, 12, 3, 3, P.violet); B(15, 11, 1, 1, P.white); B(13, 13, 1, 1, P.mauve); B(17, 14, 1, 1, P.pink); break;
+    case 'lantern':
+      B(13, 14, 3, 4, P.amber); B(14, 15, 1, 2, P.yellow); B(14, 13, 1, 1, P.steel); B(13, 18, 3, 1, P.woodD); B(12, 15, 1, 2, P.orange); break;
+    case 'broom':
+      R(14, 2 + b, 1, 20 - b, P.wood); B(12, 0, 5, 3, P.sand); B(11, 1, 1, 2, P.tan); B(17, 1, 1, 2, P.woodD); break;
+    case 'glaive':
+      R(14, 2 + b, 1, 20 - b, P.woodD); B(12, 1, 5, 2, P.silver); B(13, 0, 3, 1, P.white); B(16, 3, 1, 2, P.steel); break;
+    case 'lance':
+      R(14, 0 + b, 1, 24 - b, P.woodD); B(13, -2, 3, 3, P.silver); B(15, 2, 3, 4, L.trim || P.sky); B(14, -2, 1, 1, P.white); break;
+    case 'shuriken':
+      B(13, 15, 3, 3, P.steel); B(14, 14, 1, 1, P.silver); B(14, 18, 1, 1, P.silver); B(12, 16, 1, 1, P.silver); B(16, 16, 1, 1, P.silver); B(14, 16, 1, 1, P.white); break;
+    case 'katana':
+      B(12, 8, 1, 12, P.silver); B(13, 9, 1, 8, P.steel); B(12, 7, 1, 1, P.white); B(11, 18, 3, 2, P.crimson); B(12, 20, 1, 2, P.night); break;
+    case 'twinblades':
+      B(12, 10, 1, 9, P.silver); B(15, 11, 1, 8, P.steel); B(12, 18, 1, 2, P.greenD); B(15, 18, 1, 2, P.woodD); break;
+    case 'whip':
+      B(13, 14, 1, 2, P.woodD); B(14, 15, 2, 1, P.tan); B(16, 14, 1, 1, P.wood); B(17, 12, 1, 2, P.tan); B(16, 11, 1, 1, P.amber); break;
+    case 'chakram':
+      B(12, 14, 5, 5, P.yellow); B(13, 15, 3, 3, P.night); B(14, 16, 1, 1, P.white); B(12, 16, 1, 1, P.orange); break;
+    case 'crystals':
+      B(12, 13, 2, 3, P.green); B(15, 14, 2, 4, P.cyan); B(13, 12, 1, 1, P.white); B(16, 13, 1, 1, P.white); break;
+    case 'palette':
+      B(11, 15, 5, 4, P.wood); B(12, 16, 1, 1, P.red); B(14, 16, 1, 1, P.sky); B(13, 17, 1, 1, P.yellow); B(15, 17, 1, 1, P.green); B(16, 14, 1, 3, P.woodD); break;
+    case 'trident':
+      R(14, 2 + b, 1, 20 - b, P.silver); B(12, 1, 1, 3, P.steel); B(16, 1, 1, 3, P.steel); B(14, 0, 1, 2, P.white); break;
+    case 'cards':
+      B(12, 14, 3, 4, P.sand); B(14, 15, 3, 4, P.night); B(13, 15, 1, 1, P.yellow); B(15, 16, 1, 1, P.violet); break;
+    case 'greatbow':
+      B(15, 6, 1, 14, P.wood); B(14, 7, 1, 2, P.woodD); B(14, 17, 1, 2, P.woodD); B(14, 8, 1, 10, P.silver); B(16, 12, 1, 2, P.amber); break;
+    case 'mistblade':
+      B(13, 6, 2, 14, P.violet); B(13, 5, 2, 1, P.cyan); B(14, 8, 1, 10, P.mauve); B(10, 18, 7, 2, P.ink); B(13, 20, 2, 2, P.night); break;
+    case 'harp':
+      B(11, 13, 1, 8, P.wood); B(15, 14, 1, 6, P.woodD); B(12, 13, 3, 1, P.amber); B(12, 20, 3, 1, P.amber); B(13, 15, 1, 4, P.silver); break;
+    case 'kiteshield':
+      B(-1, 11, 5, 11, P.white); B(-1, 11, 5, 1, P.yellow); B(0, 13, 3, 7, P.sky); B(1, 15, 1, 3, P.yellow); B(13, 10, 1, 9, P.silver); B(12, 18, 3, 1, P.amber); break;
+    case 'dualdaggers':
+      B(12, 14, 1, 5, P.silver); B(15, 15, 1, 4, P.steel); B(12, 13, 1, 1, P.green); B(15, 14, 1, 1, P.woodD); break;
+    case 'blackstaff':
+      R(13, 1 + b, 2, 22 - b, P.ink); B(12, -1, 4, 4, P.red); B(13, -1, 1, 1, P.yellow); B(11, 2, 1, 1, P.orange); break;
+    case 'gunblade':
+      B(13, 8, 1, 12, P.silver); B(14, 8, 1, 10, P.steel); B(12, 16, 3, 2, P.woodD); B(15, 15, 2, 1, P.slate); B(11, 18, 5, 1, P.amber); break;
   }
 }
 

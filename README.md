@@ -49,11 +49,11 @@ Quests go through the same Grok Bot webhook as the other non-Gemini adventurers,
 
 ## Recruiting adventurers
 
-The sidebar's **＋ Add adventurer** opens the recruit form (name, class, engine). Recruits are saved in `data/recruits.json` (gitignored), get a deterministic pixel sprite and title from their name and class (`public/js/recruit-gen.js`), and can be dismissed from their panel. The original twelve cannot be dismissed.
+The sidebar's **＋ Add adventurer** opens the recruit form (name and engine). Recruit does not ask for a class. The server rolls one entry from `CLASS_POOL` in `public/js/class-pool.js` — every game-and-class pair listed there, equal chance, including Pathfinder 2e Gunslinger and Inventor (labelled uncommon) and Exemplar (labelled rare). Diablo IV Amazon is not in the pool. The modal plays an original pixel seal-pull, then reveals the class, the game, and that class's sprite. A class sent on the request is ignored. The rolled class is stored on the recruit (`class`, `game`, `classId`) and included in the Grok Bot recruit webhook. It cannot be changed later. The eight Diablo IV classes keep their existing procedural sprites. Every other pool entry has its own outfit, hat, prop and colors in `public/js/art.js`. Recruits are saved in `data/recruits.json` (gitignored), get a title from their name and class (`public/js/recruit-gen.js`), and can be dismissed from their panel. The original twelve cannot be dismissed. Older recruits with no `game` keep the sprite they already had.
 
 - **Gemini** recruits run through the Gemini quest path with a persona built from their name and class.
 - **Cursor** recruits send quests to the webhook as `bot: "cursor"` (with `adventurer`, `persona`, `requestedBy`), so the existing Cursor routine handles them. Its status callbacks for `cursor` are mirrored onto the recruit.
 - **Grok Bot** recruits fire the webhook once with `{ action: "recruit", type: "recruit", id, name, class, title, engine: "grok-bot", persona, ts, callback }` and show *Being summoned* until `/api/status` (localhost only) gets `{ bot: <id>, status: "Idle", agentId: <id> }` (or `ready: true`). Later quests include `agentId` and `adventurer`.
 
-API: `GET /api/recruits`, `POST /api/recruit {name, class, engine}`, `DELETE /api/recruit/:id`.
+API: `GET /api/recruits`, `POST /api/recruit {name, engine}` (the class is rolled server-side), `DELETE /api/recruit/:id`. The saved recruit and the grok-bot webhook body include `class`, `game` and `classId`.
 Testing: `GUILD_HALL_WEBHOOK_DRYRUN=1` appends webhook bodies to `data/webhook-dryrun.log` instead of sending them; `GUILD_HALL_DATA` points the server at another data folder.
