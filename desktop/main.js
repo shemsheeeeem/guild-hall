@@ -4,8 +4,9 @@ const path = require('path');
 const fs = require('fs');
 
 const DEFAULT_URLS = [
-  'http://guild-hall.tailed6c80.ts.net:8787',
   'http://100.120.155.37:8787',
+  'http://[fd7a:115c:a1e0::f601:9be2]:8787',
+  'http://guild-hall.tailed6c80.ts.net:8787',
 ];
 const URLS = (process.env.GUILD_HALL_URLS || '')
   .split(',').map(s => s.trim()).filter(Boolean);
@@ -39,13 +40,16 @@ async function probe(url) {
   const t = setTimeout(() => ctl.abort(), PROBE_TIMEOUT_MS);
   try {
     const res = await net.fetch(url + '/api/state', { signal: ctl.signal, bypassCustomProtocolHandlers: true });
-    return res.status < 500;
+    // Only 2xx/3xx count as reachable. A MagicDNS 500 (wrong host) must not win.
+    return res.status >= 200 && res.status < 400;
   } catch { return false; } finally { clearTimeout(t); }
 }
 
 async function findReachable() {
-  for (const u of TARGETS) { if (await probe(u)) return u; }
-  return null;
+  // Probe every target at once. Prefer the first TARGET that answers (IPv4, then IPv6, then hostname).
+  const found = await Promise.all(TARGETS.map(async (u) => ({ u, ok: await probe(u) })));
+  const hit = found.find((r) => r.ok);
+  return hit ? hit.u : null;
 }
 
 function showOffline() {

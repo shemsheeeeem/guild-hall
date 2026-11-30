@@ -2,7 +2,7 @@
 
 Electron wrapper that opens the Guild Hall (Node server on the Grok Bot box) in its own window.
 
-- Tries `http://guild-hall.tailed6c80.ts.net:8787`, then `http://100.120.155.37:8787`.
+- Probes `http://100.120.155.37:8787` first (in parallel with the IPv6 address and MagicDNS hostname) and only treats a 2xx/3xx `/api/state` as reachable.
 - If neither loads, shows a pixel-styled "Can't reach the Guild Hall - is Tailscale on?" page with a Retry button (also auto-retries every 15s).
 - Remote page: contextIsolation on, nodeIntegration off, sandboxed; notification permission is allowed only for Guild Hall origins (needed for Windows toasts). Other permission prompts are denied. External links open in the default browser.
 - Windows toasts use AppUserModelId `com.shemsheeeeem.guildhall`.
