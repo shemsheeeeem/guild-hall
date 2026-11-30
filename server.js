@@ -1,5 +1,5 @@
 // Guild Hall v1 — tiny zero-dependency server for Matthew's Grok Bot "office".
-// Run: node server.js   (binds 0.0.0.0:8787 by default; override with PORT / HOST)
+// Run: node server.js   (binds IPv4 and IPv6 on :8787 by default; override with PORT / HOST)
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -46,13 +46,14 @@ function isLoopback(req) {
   const a = req.socket.remoteAddress || '';
   return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 }
-function ipv4(addr) { return String(addr || '').replace('::ffff:', ''); }
+function ipv4(addr) { return String(addr || '').replace(/^::ffff:/i, ''); }
 function isTailscaleAddr(addr) {
-  const ip = ipv4(addr);
+  const raw = String(addr || '');
+  const ip = ipv4(raw);
   const m = ip.match(/^100\.(\d+)\.(\d+)\.(\d+)$/);
-  if (!m) return false;
-  const a = Number(m[1]);
-  return a >= 64 && a <= 127; // 100.64.0.0/10
+  if (m) { const a = Number(m[1]); return a >= 64 && a <= 127; } // 100.64.0.0/10
+  // Tailscale IPv6 is fd7a:115c:a1e0::/48
+  return /^fd7a:115c:a1e0:/i.test(raw) || /^fd7a:115c:a1e0:/i.test(ip);
 }
 function isTrustedClient(req) {
   if (isLoopback(req) || isTailscaleAddr(req.socket.remoteAddress)) return true;
@@ -738,4 +739,21 @@ function backfillQuestStatusFromBots() {
 }
 backfillQuestStatusFromBots();
 
-server.listen(PORT, HOST, () => console.log(`Guild Hall listening on http://${HOST}:${PORT} (webhook key ${WEBHOOK_KEY ? 'loaded' : 'MISSING'}, gemini key ${GEMINI_KEY ? 'loaded' : 'MISSING'}, claude ${isClaudeSignedIn() ? 'signed in' : 'not signed in'})`));
+function listenHosts() {
+  // An explicit HOST (e.g. 127.0.0.1 in tests) binds only that address.
+  // Default: IPv4 and IPv6 so Windows clients that prefer MagicDNS AAAA still reach us.
+  if (process.env.HOST) return [HOST];
+  return ['0.0.0.0', '::'];
+}
+function startListening() {
+  const hosts = listenHosts();
+  const extra = `webhook key ${WEBHOOK_KEY ? 'loaded' : 'MISSING'}, gemini key ${GEMINI_KEY ? 'loaded' : 'MISSING'}, claude ${isClaudeSignedIn() ? 'signed in' : 'not signed in'}`;
+  hosts.forEach((host, i) => {
+    const s = i === 0 ? server : http.createServer(server.listeners('request')[0]);
+    const opts = { port: PORT, host };
+    if (host === '::' || (host.includes(':') && host !== '0.0.0.0')) opts.ipv6Only = true;
+    s.on('error', (e) => console.error(`listen ${host}:${PORT} failed: ${e.code || e.message}`));
+    s.listen(opts, () => console.log(`Guild Hall listening on http://${host.includes(':') && host !== '0.0.0.0' ? '[' + host + ']' : host}:${PORT} (${extra})`));
+  });
+}
+startListening();

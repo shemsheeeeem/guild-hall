@@ -10,6 +10,8 @@ data/
 # Dependencies and process state
 node_modules/
 server.pid
+watchdog.pid
+watchdog.lock
 
 # Large or locally refreshed screenshots
 screenshots/*.png
