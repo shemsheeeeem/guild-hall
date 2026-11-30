@@ -51,7 +51,11 @@ function applyRecruits(list) {
     }
   }
   for (const rec of list) {
-    if (byId[rec.id]) { byId[rec.id].rec = rec; continue; }
+    if (byId[rec.id]) {
+      byId[rec.id].rec = rec;
+      if (setCharName(byId[rec.id], rec.name)) changed = true;
+      continue;
+    }
     const e = recruitEntry(rec); ROSTER.push(e);
     const i = chars.length;
     const c = { ...e, rec, px: e.x, py: e.y, phase: i * 1.37, blinkAt: 1 + i * 0.7, blinkUntil: 0, mode: 'home', wait: 0, flip: false, nextWalk: 8 + i * 5 + Math.random() * 6 };
@@ -65,7 +69,9 @@ async function refresh() {
   try {
     const [s, q, rc] = await Promise.all([fetch('/api/state').then((r) => r.json()), fetch('/api/quests?limit=300').then((r) => r.json()), fetch('/api/recruits').then((r) => r.json()).catch(() => null)]);
     if (rc && Array.isArray(rc.recruits)) applyRecruits(rc.recruits);
-    state = s; quests = (q.quests || []).map((item) => ({ ...item, status: normQuestStatus(item.status) }));
+    state = s;
+    if (s && s.names) applyNames(s.names);
+    quests = (q.quests || []).map((item) => ({ ...item, status: normQuestStatus(item.status) }));
     if (selected) renderPanel(false);
     if (panel.classList.contains('open') && panel.dataset.mode === 'log') renderLog();
     if (window.onGuildData) window.onGuildData();
@@ -73,6 +79,27 @@ async function refresh() {
 }
 window.guildRefresh = refresh;
 function statusOf(id) { return (state.bots[id] && state.bots[id].status) || 'Idle'; }
+
+function hallTag(name) {
+  const ascii = String(name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’]/g, "'");
+  return ascii.length > 12 ? ascii.slice(0, 11) + '.' : ascii;
+}
+function setCharName(c, name) {
+  if (!c || !name || c.name === name) return false;
+  c.name = name;
+  c.tag = hallTag(name);
+  const r = ROSTER.find((x) => x.id === c.id);
+  if (r) { r.name = name; r.tag = c.tag; }
+  return true;
+}
+function applyNames(map) {
+  if (!map) return;
+  let changed = false;
+  for (const c of chars) {
+    if (map[c.id] && setCharName(c, map[c.id])) changed = true;
+  }
+  if (changed && window.onRosterChange) window.onRosterChange();
+}
 
 // ── simulation ───────────────────────────────────────────────────────────────
 let last = performance.now(), T = 0, lastSwing = 0;
@@ -398,6 +425,7 @@ function renderPanel(fresh) {
   $('pName').textContent = c.name; $('pClass').textContent = c.cls; $('pRole').textContent = c.role;
   const eng = $('pEngine'); eng.textContent = 'Engine: ' + ({ gemini: 'Gemini', cursor: 'Cursor', claude: 'Claude' }[c.engine] || 'Grok Bot'); eng.className = 'engine ' + c.engine;
   $('dismissWrap').hidden = !c.recruit; $('dismissBtn').dataset.id = c.id;
+  $('renameBtn').dataset.id = c.id;
   const latest = quests.find((q) => q.bot === c.id && (q.resultFile || q.status === 'Failed' || q.status === 'Error'));
   if (latest) {
     $('pResultWrap').hidden = false;

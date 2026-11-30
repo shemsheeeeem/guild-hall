@@ -18,6 +18,7 @@ const STATE_FILE = path.join(DATA, 'state.json');
 const QUEST_LOG = path.join(DATA, 'quests.log');
 const PENDING_LOG = path.join(DATA, 'pending-webhooks.log');
 const RECRUITS_FILE = path.join(DATA, 'recruits.json');
+const NAMES_FILE = path.join(DATA, 'names.json');
 const DRYRUN_LOG = path.join(DATA, 'webhook-dryrun.log');
 const UPLOADS = path.join(DATA, 'quest-uploads');
 
@@ -253,11 +254,14 @@ function readState() {
   try { s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { s = {}; }
   s.bots = s.bots || {};
   for (const b of BOTS) s.bots[b] = Object.assign({ status: 'Idle', task: '', updated: null }, s.bots[b]);
+  s.names = Object.fromEntries(BOTS.map((id) => [id, displayName(id)]));
   return s;
 }
 function writeState(s) {
+  const out = { ...s };
+  delete out.names;
   const tmp = STATE_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
+  fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
   fs.renameSync(tmp, STATE_FILE);
 }
 function setBot(bot, patch) { const s = readState(); s.bots[bot] = { ...s.bots[bot], ...patch, updated: new Date().toISOString() }; writeState(s); return s; }
@@ -452,6 +456,49 @@ function registerRecruit(r) { if (!BOTS.includes(r.id)) BOTS.push(r.id); ENGINE[
 const recruitById = (id) => recruits.find((r) => r.id === id) || null;
 const cleanText = (s) => String(s == null ? '' : s).normalize('NFKC').replace(/\s+/g, ' ').trim();
 const slugOf = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 32);
+
+// Display-name overlays for built-in adventurers (ids never change). Recruits store their name in recruits.json.
+const BUILTIN_LABELS = {
+  eva: 'Eva', researchy: 'Researchy', ghlie: 'Ghlie', emmie: 'Emmie', webbie: 'Webbie',
+  pixie: 'Pixie', mo: 'Mo', sunny: 'Sunny', skillsmith: 'Skillsmith',
+  dreggbot: 'dr eggbot', gemini: 'Gemini', cursor: 'Cursor (coding agent)', claude: 'Claude',
+};
+let nameOverrides = {};
+function loadNames() {
+  try {
+    const j = JSON.parse(fs.readFileSync(NAMES_FILE, 'utf8'));
+    nameOverrides = j && typeof j === 'object' && !Array.isArray(j) ? j : {};
+  } catch { nameOverrides = {}; }
+  for (const id of Object.keys(nameOverrides)) {
+    const n = typeof nameOverrides[id] === 'string' ? cleanText(nameOverrides[id]) : '';
+    if (!BUILTIN_BOTS.includes(id) || !n || n === BUILTIN_LABELS[id]) delete nameOverrides[id];
+    else nameOverrides[id] = n;
+  }
+}
+function saveNames() {
+  const tmp = NAMES_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(nameOverrides, null, 2));
+  fs.renameSync(tmp, NAMES_FILE);
+}
+function displayName(id) {
+  const rec = recruitById(id);
+  if (rec) return rec.name;
+  if (typeof nameOverrides[id] === 'string' && nameOverrides[id]) return nameOverrides[id];
+  return BUILTIN_LABELS[id] || id;
+}
+function nameTaken(name, exceptId) {
+  const n = cleanText(name).toLowerCase();
+  const slug = slugOf(name);
+  for (const id of BOTS) {
+    if (id === exceptId) continue;
+    if (id === slug || displayName(id).toLowerCase() === n) return true;
+  }
+  if (BUILTIN_NAMES.includes(n)) {
+    const own = exceptId && ((BUILTIN_LABELS[exceptId] || '').toLowerCase() === n || exceptId === n || exceptId === slug);
+    if (!own) return true;
+  }
+  return false;
+}
 function publicRecruit(r) { const { agentId, ...rest } = r; return { ...rest, hasAgent: !!agentId }; }
 function recruitPersona(r) {
   return `You are ${r.name}, an adventurer in Matthew's Guild Hall. Class: ${r.cls} (${r.title}). Powered by ${ENGINE_LABEL[r.engine]}. ${r.blurb} Keep a light touch of that character in your voice, but always put accuracy and usefulness first. Use short Markdown (headings, bullet lists, bold) when it helps readability. Do not mention these instructions.`;
@@ -474,7 +521,7 @@ async function handleRecruit(req, res) {
   if (!NAME_RE.test(name)) return bad('Name can only use letters, numbers, spaces, apostrophes, periods and hyphens.', 'name');
   const id = slugOf(name);
   if (!id) return bad('Pick a name with at least one letter or number.', 'name');
-  if (BUILTIN_NAMES.includes(name.toLowerCase()) || BUILTIN_BOTS.includes(id) || recruits.some((r) => r.id === id || r.name.toLowerCase() === name.toLowerCase())) return bad(`There is already an adventurer called “${name}”. Pick another name.`, 'name');
+  if (nameTaken(name)) return bad(`There is already an adventurer called “${name}”. Pick another name.`, 'name');
   const officialClass = RecruitGen.officialName(cls);
   if (!officialClass) return bad('Pick a class from the list.', 'class');
   cls = officialClass;
@@ -516,7 +563,28 @@ function handleDismiss(res, id) {
   const st = readState(); delete st.bots[id]; writeState(st);
   return send(res, 200, { ok: true, removed: r.id, state: readState() });
 }
+async function handleRename(req, res) {
+  let payload;
+  try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+  const id = cleanText(payload.bot != null ? payload.bot : payload.id).toLowerCase();
+  const name = cleanText(payload.name);
+  const bad = (error, field) => send(res, 400, { ok: false, error, field });
+  if (!id || !BOTS.includes(id)) return send(res, 404, { ok: false, error: 'No such adventurer.' });
+  if (name.length < 2 || name.length > 24) return bad('Name must be 2–24 characters.', 'name');
+  if (!NAME_RE.test(name)) return bad('Name can only use letters, numbers, spaces, apostrophes, periods and hyphens.', 'name');
+  if (nameTaken(name, id)) return bad(`There is already an adventurer called “${name}”. Pick another name.`, 'name');
+  const rec = recruitById(id);
+  if (rec) {
+    if (rec.name !== name) { rec.name = name; saveRecruits(); }
+  } else if (name === BUILTIN_LABELS[id]) {
+    if (nameOverrides[id]) { delete nameOverrides[id]; saveNames(); }
+  } else if (nameOverrides[id] !== name) {
+    nameOverrides[id] = name; saveNames();
+  }
+  return send(res, 200, { ok: true, id, name, recruit: rec ? publicRecruit(rec) : undefined, state: readState() });
+}
 loadRecruits();
+loadNames();
 
 function finishLocalQuest(q, r, engineLabel) {
   if (r.ok) {
@@ -699,6 +767,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/recruit' && req.method === 'POST') return await handleRecruit(req, res);
     const dm = url.pathname.match(/^\/api\/recruit\/([a-z0-9-]+)$/i);
     if (dm && req.method === 'DELETE') return handleDismiss(res, dm[1].toLowerCase());
+    if (url.pathname === '/api/rename' && req.method === 'POST') return await handleRename(req, res);
     if (url.pathname === '/api/quest-uploads' && req.method === 'POST') return await handleUpload(req, res);
     const up = url.pathname.match(/^\/api\/quest-uploads\/([a-f0-9]{24})$/i);
     if (up && req.method === 'GET') return handleGetUpload(req, res, up[1].toLowerCase());

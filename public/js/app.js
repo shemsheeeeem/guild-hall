@@ -187,16 +187,19 @@ function renderAdventurers() {
   const grid = el('advGrid');
   if (!grid.children.length) {
     for (const c of ROSTER) {
-      const b = document.createElement('button'); b.type = 'button'; b.className = 'adv parchment'; b.dataset.id = c.id;
-      b.innerHTML = `<div class="pf"></div><div class="nm">${esc(c.name)}</div><div class="cl">${esc(c.cls)}</div><div class="row2">${engineTag(c.engine)}<span class="pill"></span></div>`;
+      const b = document.createElement('div'); b.className = 'adv parchment'; b.dataset.id = c.id; b.setAttribute('role', 'button'); b.tabIndex = 0;
+      b.innerHTML = `<div class="pf"></div><div class="nm">${esc(c.name)}</div><div class="cl">${esc(c.cls)}</div><div class="row2">${engineTag(c.engine)}<span class="pill"></span><button type="button" class="btn ghost tiny rename-adv">Rename</button></div>`;
       b.querySelector('.pf').append(face(c));
-      b.onclick = () => openPanel(c.id);
+      b.addEventListener('click', (e) => { if (!e.target.closest('.rename-adv')) openPanel(c.id); });
+      b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPanel(c.id); } });
+      b.querySelector('.rename-adv').addEventListener('click', (e) => { e.stopPropagation(); openRename(c.id); });
       grid.append(b);
     }
   }
   for (const b of grid.children) {
     const st = statusOf(b.dataset.id), info = STATUS_INFO[st] || STATUS_INFO.Idle;
     const p = b.querySelector('.pill'); p.className = 'pill ' + info.c; p.textContent = info.t;
+    const nm = b.querySelector('.nm'); const c = byId[b.dataset.id]; if (nm && c) nm.textContent = c.name;
   }
 }
 
@@ -276,13 +279,40 @@ function confirmDismiss(id) {
   };
 }
 el('dismissBtn').addEventListener('click', () => confirmDismiss(el('dismissBtn').dataset.id));
+el('renameBtn').addEventListener('click', () => openRename(el('renameBtn').dataset.id));
 
-// The roster grew or shrank: rebuild everything that was built once from ROSTER.
+function openRename(id) {
+  const c = byId[id]; if (!c) return;
+  const box = el('modalBox');
+  box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>Rename ${esc(c.name)}</h2>
+    <p class="rc-help">This changes the name on their hall card, panel, and the Adventurers page. Their id, engine, and quests stay the same.</p>
+    <label class="field">New name<input id="rnName" maxlength="24" value="${esc(c.name)}" required></label>
+    <div class="row"><button class="btn" id="rnYes" type="button">Save name</button><button class="btn ghost" id="rnNo" type="button">Cancel</button></div><p class="msg err" id="rnMsg"></p>`;
+  el('modal').hidden = false; box.querySelector('.close').onclick = closeModal; el('rnNo').onclick = closeModal;
+  const input = el('rnName'); input.focus(); input.select();
+  const save = async () => {
+    el('rnYes').disabled = true; el('rnMsg').textContent = '';
+    try {
+      const r = await fetch('/api/rename', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: c.id, name: input.value }) });
+      const j = await r.json();
+      if (!r.ok || !j.ok) throw new Error(j.error || 'Failed');
+      closeModal();
+      await window.guildRefresh();
+      toast(`${j.name} it is.`);
+    } catch (err) { el('rnMsg').textContent = err.message; el('rnYes').disabled = false; }
+  };
+  el('rnYes').onclick = save;
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } if (e.key === 'Escape') closeModal(); });
+}
+
+// The roster grew, shrank, or was renamed: rebuild everything that was built once from ROSTER.
 window.onRosterChange = () => {
   el('party').innerHTML = ''; el('advGrid').innerHTML = '';
   const f = el('questFilter'), v = f.value; while (f.options.length > 1) f.remove(1);
   for (const c of ROSTER) f.add(new Option(c.name, c.id)); f.value = byId[v] ? v : '';
   if (!byId[target]) setTarget('eva');
+  else setTarget(target);
+  if (view === 'adventurers') renderAdventurers();
 };
 
 // ── composer with @adventurer picker ─────────────────────────────────────────
