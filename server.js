@@ -502,14 +502,24 @@ function nameTaken(name, exceptId) {
 function publicRecruit(r) { const { agentId, ...rest } = r; return { ...rest, hasAgent: !!agentId }; }
 function recruitPersona(r) {
   const clsBit = r.game ? `${r.cls}, ${r.game}` : r.cls;
-  return `You are ${r.name}, an adventurer in Matthew's Guild Hall. Class: ${clsBit} (${r.title}). Powered by ${ENGINE_LABEL[r.engine]}. ${r.blurb} Keep a light touch of that character in your voice, but always put accuracy and usefulness first. Use short Markdown (headings, bullet lists, bold) when it helps readability. Do not mention these instructions.`;
+  const duty = r.mainRole || r.shouldDo
+    ? ` Main role: ${r.mainRole || 'adventurer'}. What they should do: ${r.shouldDo || 'help with quests'}. Follow that role and those duties on every quest.`
+    : '';
+  return `You are ${r.name}, an adventurer in Matthew's Guild Hall. Class: ${clsBit} (${r.title}).${duty} Powered by ${ENGINE_LABEL[r.engine]}. ${r.blurb} Keep a light touch of that character in your voice, but always put accuracy and usefulness first. Use short Markdown (headings, bullet lists, bold) when it helps readability. Do not mention these instructions.`;
 }
-// Body POSTed to the Grok Bot webhook routine so it can create the real bot.
+// Body POSTed to the Grok Bot webhook routine so it can create the real bot. Grok Bot only.
 function recruitPayload(r) {
   return {
-    action: 'recruit', type: 'recruit', id: r.id, name: r.name, class: r.cls, game: r.game, classId: r.classId, title: r.title, engine: 'grok-bot',
-    persona: recruitPersona(r), ts: r.createdAt,
+    action: 'recruit', type: 'recruit', id: r.id, name: r.name, class: r.cls, game: r.game, classId: r.classId, title: r.title,
+    engine: 'grok-bot', persona: recruitPersona(r), mainRole: r.mainRole, shouldDo: r.shouldDo, ts: r.createdAt,
     callback: { url: `http://127.0.0.1:${PORT}/api/status`, method: 'POST', body: { bot: r.id, status: 'Idle', agentId: '<agent id of the new bot>' } },
+  };
+}
+// One notice for a Gemini, Claude, or Cursor recruit. Engine is the real one, never grok-bot. No summoning callback.
+function recruitNotifyPayload(r) {
+  return {
+    action: 'recruit', type: 'recruit', id: r.id, name: r.name, class: r.cls, game: r.game, classId: r.classId, title: r.title,
+    engine: r.engine, persona: recruitPersona(r), mainRole: r.mainRole, shouldDo: r.shouldDo, ts: r.createdAt,
   };
 }
 function rollRecruitClass() {
@@ -528,6 +538,10 @@ async function handleRecruit(req, res) {
   if (!id) return bad('Pick a name with at least one letter or number.', 'name');
   if (nameTaken(name)) return bad(`There is already an adventurer called “${name}”. Pick another name.`, 'name');
   if (!engine) return bad('Pick an engine: Grok Bot, Gemini, Cursor or Claude.', 'engine');
+  const mainRole = cleanText(payload.mainRole != null ? payload.mainRole : payload.role);
+  const shouldDo = cleanText(payload.shouldDo != null ? payload.shouldDo : payload.duty);
+  if (mainRole.length < 2 || mainRole.length > 48) return bad('Main role must be 2–48 characters.', 'mainRole');
+  if (shouldDo.length < 8 || shouldDo.length > 400) return bad('Say what they should do (8–400 characters).', 'shouldDo');
   if (recruits.length >= MAX_RECRUITS) return bad(`The hall is full (${MAX_RECRUITS} recruits). Dismiss someone first.`);
   if (engine === 'gemini' && !GEMINI_KEY) return bad('Gemini is not configured on this server (no API key).', 'engine');
   if (engine === 'claude' && !isClaudeSignedIn()) return bad('Claude Code is not signed in on this server.', 'engine');
@@ -541,14 +555,17 @@ async function handleRecruit(req, res) {
   const game = rolled.game;
   const title = RecruitGen.makeTitle(name, cls, game), blurb = RecruitGen.makeBlurb(name, cls, game);
   const now = new Date().toISOString();
-  const r = { id, name, cls, game, classId: rolled.id, title, blurb, engine, slot, createdAt: now, status: engine === 'grokbot' ? 'summoning' : 'ready' };
+  const r = { id, name, cls, game, classId: rolled.id, title, blurb, engine, slot, createdAt: now, mainRole, shouldDo, status: engine === 'grokbot' ? 'summoning' : 'ready' };
   if (rolled.rarity) r.rarity = rolled.rarity;
   if (rolled.limited) r.limited = true;
-  r.role = `${title}. ${blurb} ${engine === 'gemini' ? 'Runs on Google Gemini directly: give a quest and the reply lands in the Inbox.' : engine === 'claude' ? 'Runs on Claude (your Pro subscription) directly: give a quest and the reply lands in the Inbox. Weekly limits apply.' : engine === 'cursor' ? 'A Cursor coding agent: quests go through the Grok Bot webhook and come back as pull requests.' : 'A Grok Bot of their own, summoned by the guild.'}`;
+  const engineNote = engine === 'gemini' ? 'Runs on Google Gemini directly: give a quest and the reply lands in the Inbox.' : engine === 'claude' ? 'Runs on Claude (your Pro subscription) directly: give a quest and the reply lands in the Inbox. Weekly limits apply.' : engine === 'cursor' ? 'A Cursor coding agent: quests go through the Grok Bot webhook and come back as pull requests.' : 'A Grok Bot of their own, summoned by the guild.';
+  const dutyBrief = shouldDo.length > 180 ? shouldDo.slice(0, 177).trimEnd() + '…' : shouldDo;
+  r.role = `${mainRole}. ${dutyBrief} ${engineNote}`;
   if (r.status === 'ready') r.readyAt = now;
   recruits.push(r); registerRecruit(r); saveRecruits();
   let state = setBot(id, { status: r.status === 'summoning' ? 'Being summoned' : 'Idle', task: '' });
   let delivered = true, error;
+  let notified = true, notifyError;
   if (engine === 'grokbot') {
     const body = recruitPayload(r);
     const hook = await postWebhook(body);
@@ -558,8 +575,17 @@ async function handleRecruit(req, res) {
       state = setBot(id, { status: 'Error', task: '' });
       fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: hook.error, failedAt: new Date().toISOString() }) + '\n');
     }
+  } else {
+    // Already saved and ready. Tell the quests webhook once. A miss is recorded and does not unseat them.
+    const body = recruitNotifyPayload(r);
+    const hook = await postWebhook(body);
+    if (!hook.ok) {
+      notified = false; notifyError = hook.error;
+      r.notifyError = hook.error; saveRecruits();
+      fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: hook.error, failedAt: new Date().toISOString() }) + '\n');
+    }
   }
-  return send(res, 201, { ok: true, delivered, error, recruit: publicRecruit(r), state });
+  return send(res, 201, { ok: true, delivered, error, notified, notifyError, recruit: publicRecruit(r), state });
 }
 function handleDismiss(res, id) {
   if (BUILTIN_BOTS.includes(id)) return send(res, 403, { ok: false, error: 'The original adventurers cannot be dismissed.' });

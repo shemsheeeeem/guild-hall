@@ -418,11 +418,19 @@ function closePanel() { selected = null; panel.classList.remove('open'); }
 $('closeBtn').addEventListener('click', closePanel);
 if ($('logBtn')) $('logBtn').addEventListener('click', openLog);
 
+function panelDuty(c) {
+  if (!c || (!c.mainRole && !c.shouldDo)) return (c && c.role) || '';
+  const duty = String(c.shouldDo || '').trim();
+  const brief = duty.length > 180 ? duty.slice(0, 177).trimEnd() + '…' : duty;
+  if (c.mainRole && brief) return `${c.mainRole}. ${brief}`;
+  return c.mainRole || brief;
+}
 function renderPanel(fresh) {
   if (panel.dataset.mode !== 'bot' || !selected) return;
   const c = byId[selected], st = statusOf(c.id), info = STATUS_INFO[st] || STATUS_INFO.Idle, bs = state.bots[c.id] || {};
   $('botView').hidden = false; $('logView').hidden = true;
-  $('pName').textContent = c.name; $('pClass').textContent = c.cls; $('pRole').textContent = c.role;
+  $('pName').textContent = c.name; $('pClass').textContent = c.cls;
+  $('pRole').textContent = panelDuty(c);
   const eng = $('pEngine'); eng.textContent = 'Engine: ' + ({ gemini: 'Gemini', cursor: 'Cursor', claude: 'Claude' }[c.engine] || 'Grok Bot'); eng.className = 'engine ' + c.engine;
   $('dismissWrap').hidden = !c.recruit; $('dismissBtn').dataset.id = c.id;
   $('renameBtn').dataset.id = c.id;

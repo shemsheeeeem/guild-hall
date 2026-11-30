@@ -282,13 +282,15 @@ async function openRecruitModal() {
   const box = el('modalBox');
   box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>Recruit an adventurer</h2>
     <div id="rcFormWrap">
-      <p class="muted rc-help">Name them and pick an engine. The guild seal pulls their class — ${pool.length} paths, each equally likely.</p>
+      <p class="muted rc-help">Name them, choose an engine, and say what they are for. The guild seal pulls their class — ${pool.length} paths, each equally likely.</p>
       <form id="rcForm" autocomplete="off" novalidate>
         <div class="rc-top"><div class="rc-frame"><canvas id="rcFace" width="24" height="30"></canvas></div>
           <div class="rc-fields">
             <label class="field">Name<input id="rcName" maxlength="24" placeholder="e.g. Moss" required></label>
+            <label class="field">Main role<input id="rcRole" maxlength="48" placeholder="e.g. Research scribe" required></label>
           </div></div>
         <label class="field">Engine<select id="rcEngine">${engines.map((e) => `<option value="${esc(e.id)}"${e.available ? '' : ' disabled'}${e.id === firstOk ? ' selected' : ''}>${esc(e.label)}${e.available ? '' : ' (not set up)'}</option>`).join('')}</select></label>
+        <label class="field">What they should do<textarea id="rcDo" maxlength="400" rows="3" placeholder="Look things up and write short notes." required></textarea></label>
         <p class="rc-note" id="rcNote"></p>
         <p class="rc-title" id="rcTitle">Class · sealed until the pull</p>
         <div class="row"><button class="btn" id="rcGo" type="submit">Recruit</button><span class="msg err" id="rcMsg"></span></div>
@@ -306,6 +308,7 @@ async function openRecruitModal() {
         <div class="pull-tags" id="rcRevealTags"></div>
         <p class="rc-title" id="rcRevealTitle"></p>
         <p class="rc-blurb" id="rcRevealBlurb"></p>
+        <p class="rc-duty" id="rcRevealDuty"></p>
         <div class="row pull-actions"><button class="btn" id="rcWelcome" type="button">Welcome them</button></div>
       </div>
     </div>`;
@@ -313,9 +316,10 @@ async function openRecruitModal() {
   box.querySelector('.close').onclick = () => finishSeal();
   s.onKey = (ev) => { if (ev.key === 'Escape' && (el('rcForm') || el('rcPull'))) { ev.preventDefault(); finishSeal(); } };
   document.addEventListener('keydown', s.onKey);
-  const name = el('rcName'), eng = el('rcEngine'), msg = el('rcMsg');
+  const name = el('rcName'), roleEl = el('rcRole'), dutyEl = el('rcDo'), eng = el('rcEngine'), msg = el('rcMsg');
+  const squash = (s) => String(s || '').trim().replace(/\s+/g, ' ');
   const preview = () => { drawSealedFace(el('rcFace')); el('rcNote').textContent = ENGINE_HELP[eng.value] || ''; };
-  name.addEventListener('input', () => { msg.textContent = ''; });
+  [name, roleEl, dutyEl].forEach((i) => i.addEventListener('input', () => { msg.textContent = ''; }));
   eng.addEventListener('change', preview);
   preview(); setTimeout(() => { if (seal === s && el('rcName')) name.focus(); }, 30);
 
@@ -335,8 +339,10 @@ async function openRecruitModal() {
     ev.preventDefault();
     if (s.pulling || s.done) return;
     msg.textContent = '';
-    const body = { name: name.value, engine: eng.value };
-    if (body.name.trim().length < 2) { msg.textContent = 'Give them a name (2–24 characters).'; return name.focus(); }
+    const body = { name: squash(name.value), engine: eng.value, mainRole: squash(roleEl.value), shouldDo: squash(dutyEl.value) };
+    if (body.name.length < 2 || body.name.length > 24) { msg.textContent = 'Give them a name (2–24 characters).'; return name.focus(); }
+    if (body.mainRole.length < 2 || body.mainRole.length > 48) { msg.textContent = 'Give them a main role (2–48 characters).'; return roleEl.focus(); }
+    if (body.shouldDo.length < 8 || body.shouldDo.length > 400) { msg.textContent = 'Say what they should do (8–400 characters).'; return dutyEl.focus(); }
     s.pulling = true;
     const btn = el('rcGo'); btn.disabled = true; btn.textContent = 'Recruiting…';
     const who = body.name.trim();
@@ -422,7 +428,8 @@ async function openRecruitModal() {
       el('rcFormWrap').hidden = false;
       msg.textContent = result.j.error || 'Could not recruit.';
       btn.disabled = false; btn.textContent = 'Recruit';
-      if (result.j.field === 'name') name.focus();
+      const focus = { name, mainRole: roleEl, shouldDo: dutyEl, engine: eng }[result.j.field];
+      if (focus) focus.focus();
       return;
     }
     s.committed = result.j;
@@ -443,6 +450,9 @@ async function openRecruitModal() {
       if (rec.limited) { const t = document.createElement('span'); t.className = 'seal-tag limited'; t.textContent = 'Limited job'; tags.append(t); }
       el('rcRevealTitle').textContent = rec.title || '';
       el('rcRevealBlurb').textContent = rec.blurb || '';
+      const duty = String(rec.shouldDo || '').trim();
+      const dutyBrief = duty.length > 180 ? duty.slice(0, 177).trimEnd() + '…' : duty;
+      el('rcRevealDuty').textContent = rec.mainRole ? (dutyBrief ? `${rec.mainRole}. ${dutyBrief}` : rec.mainRole) : '';
       sealBurst(el('rcReelFace').parentElement, SEAL_INK[(RecruitGen.poolEntry(rec.cls, rec.game) || {}).gameId] || 'var(--amber)');
       box.classList.add('seal-hit');
       setTimeout(() => box.classList.remove('seal-hit'), 520);

@@ -184,7 +184,7 @@ select { font: 15px var(--pix); color: var(--sand); background: var(--ink); bord
 #portrait { width: 72px; height: 90px; image-rendering: pixelated; }
 .dialog h2 { font: 14px/1.4 var(--pixel); margin: 0 0 8px; color: var(--yellow); }
 .cls { font: 15px var(--pix); color: var(--cyan); margin-bottom: 10px; }
-.role { font: 15px/1.45 var(--pix); margin: 14px 0; color: #fff; }
+.role { font: 15px/1.45 var(--pix); margin: 14px 0; color: #fff; overflow-wrap: anywhere; }
 .label { font: 9px var(--pixel); color: var(--amber); display: block; margin: 16px 0 8px; letter-spacing: 1px; }
 .current p { margin: 0; font: 14px/1.45 var(--pix); color: var(--silver); }
 .dialog .meta { color: var(--steel); }
@@ -206,7 +206,8 @@ select { font: 15px var(--pix); color: var(--sand); background: var(--ink); bord
 .modal-box { width: min(560px, 100%); max-height: 86vh; overflow: auto; background: var(--ink); padding: 22px; border: 4px solid #fff; outline: 4px solid var(--night); box-shadow: inset 0 0 0 4px var(--navy); position: relative; }
 .modal-box h2 { font: 13px/1.5 var(--pixel); color: var(--yellow); margin: 0 0 12px; }
 .modal-box .field { display: grid; gap: 6px; margin: 12px 0; font: 14px var(--pix); color: var(--tan); }
-.modal-box input, .modal-box select { font: 16px var(--pix); padding: 9px 10px; border: 0; background: var(--night); color: var(--silver); box-shadow: inset 0 0 0 2px var(--navy); }
+.modal-box input, .modal-box select, .modal-box textarea { font: 16px/1.4 var(--pix); padding: 9px 10px; border: 0; background: var(--night); color: var(--silver); box-shadow: inset 0 0 0 2px var(--navy); width: 100%; }
+.modal-box textarea { resize: vertical; min-height: 72px; }
 .toast { position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); background: var(--sand); color: var(--plum); font: 15px var(--pix); padding: 10px 16px; box-shadow: 0 0 0 3px var(--night), 6px 6px 0 rgba(0,0,0,.35); z-index: 70; }
 .toast.err { background: var(--red); color: #fff; }
 .scrim { position: fixed; inset: 0; background: rgba(24,20,37,.6); z-index: 25; }
@@ -336,14 +337,15 @@ select { font: 15px var(--pix); color: var(--sand); background: var(--ink); bord
 .seal-tag.rare { background: var(--yellow); color: var(--night); }
 .seal-tag.uncommon { background: var(--sky); color: var(--night); }
 .seal-tag.limited { background: var(--plum); color: var(--sand); }
-.rc-blurb { font: 15px/1.45 var(--pix); color: var(--silver); margin: 0; max-width: 46ch; }
+.rc-blurb, .rc-duty { font: 15px/1.45 var(--pix); color: var(--silver); margin: 0; max-width: 46ch; }
+.rc-duty { color: var(--tan); }
 .pull-actions { justify-content: center; }
 .seal-spark { position: absolute; left: 50%; top: 46px; width: 4px; height: 4px; pointer-events: none; animation: seal-spark 680ms steps(5, end) forwards; }
 @keyframes seal-spark { from { transform: translate(0, 0); opacity: 1; } to { transform: translate(var(--dx), var(--dy)); opacity: 0; } }
 .modal-box.seal-hit { box-shadow: inset 0 0 0 4px var(--amber); }
 @media (prefers-reduced-motion: reduce) { .seal-spark { display: none; } }
 .modal-box input, .modal-box select { font: 16px var(--pix); }
-.modal-box input:focus, .modal-box select:focus { outline: none; box-shadow: inset 0 0 0 2px var(--amber); }
+.modal-box input:focus, .modal-box select:focus, .modal-box textarea:focus { outline: none; box-shadow: inset 0 0 0 2px var(--amber); }
 .modal-box select option:disabled { color: var(--slate); }
 @media (max-width: 480px) { .rc-top { flex-direction: column; align-items: center; } .rc-fields { width: 100%; } .seal-stage { grid-template-columns: 1fr; justify-items: center; } .pull-class { font-size: 10px; } }
 
