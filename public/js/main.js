@@ -67,8 +67,17 @@ function applyRecruits(list) {
 
 async function refresh() {
   try {
-    const [s, q, rc, sch] = await Promise.all([fetch('/api/state').then((r) => r.json()), fetch('/api/quests?limit=300').then((r) => r.json()), fetch('/api/recruits').then((r) => r.json()).catch(() => null), fetch('/api/schedules').then((r) => r.json()).catch(() => null)]);
+    const [s, q, rc, sch, usage, memory] = await Promise.all([
+      fetch('/api/state').then((r) => r.json()),
+      fetch('/api/quests?limit=300').then((r) => r.json()),
+      fetch('/api/recruits').then((r) => r.json()).catch(() => null),
+      fetch('/api/schedules').then((r) => r.json()).catch(() => null),
+      fetch('/api/usage').then((r) => r.json()).catch(() => null),
+      fetch('/api/memory').then((r) => r.json()).catch(() => null),
+    ]);
     if (sch && Array.isArray(sch.schedules)) window.scheduleList = sch.schedules;
+    if (usage && usage.engines) window.usage = usage;
+    if (memory && memory.guild) window.memoryBook = memory;
     if (rc && Array.isArray(rc.recruits)) applyRecruits(rc.recruits);
     state = s;
     if (s && s.names) applyNames(s.names);
@@ -436,6 +445,12 @@ function renderPanel(fresh) {
   $('botView').hidden = false; $('logView').hidden = true;
   $('pName').textContent = c.name; $('pClass').textContent = c.cls;
   $('pRole').textContent = panelDuty(c);
+  const book = window.memoryBook;
+  const remembered = book && (book.adventurers || []).find((a) => a.id === c.id);
+  const mem = remembered && remembered.content ? remembered.content.trim() : '';
+  $('pMemory').textContent = mem ? (mem.length > 180 ? mem.slice(0, 177).trimEnd() + '…' : mem) : 'No notes yet.';
+  const receive = $('pReceive');
+  if (receive && document.activeElement !== receive) receive.checked = !remembered || remembered.canReceiveHandoffs !== false;
   const eng = $('pEngine'); eng.textContent = 'Engine: ' + ({ gemini: 'Gemini', cursor: 'Cursor', claude: 'Claude' }[c.engine] || 'Grok Bot'); eng.className = 'engine ' + c.engine;
   $('dismissWrap').hidden = !c.recruit; $('dismissBtn').dataset.id = c.id;
   $('renameBtn').dataset.id = c.id;
@@ -497,7 +512,9 @@ $('questForm').addEventListener('submit', async (e) => {
     state = j.state; quests.unshift(j.quest);
     $('questInput').value = '';
     if (panelAttach) panelAttach.clear();
-    if (j.delivered === false) { $('questMsg').textContent = j.error || 'Not delivered to Grok Bot.'; $('questMsg').classList.add('err'); }
+    if (j.held) { $('questMsg').textContent = (j.quest && j.quest.question && j.quest.question.text) || (j.quest && j.quest.holdReason) || 'Held.'; $('questMsg').classList.remove('err'); }
+    else if (j.queued) { $('questMsg').textContent = 'Queued. It starts when they are free.'; $('questMsg').classList.remove('err'); }
+    else if (j.delivered === false) { $('questMsg').textContent = j.error || 'Not delivered to Grok Bot.'; $('questMsg').classList.add('err'); }
     else { $('questMsg').textContent = j.engine === 'gemini' ? 'Gemini is reading the stars… the answer will appear below.' : j.engine === 'claude' ? 'Claude is opening the archives… the answer will appear below.' : 'Quest sent to ' + byId[selected].name + '!'; $('questMsg').classList.remove('err'); }
     if (window.onGuildData) window.onGuildData();
     const c = byId[selected]; for (let i = 0; i < 14; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 0.9 });
@@ -509,5 +526,10 @@ $('questForm').addEventListener('submit', async (e) => {
 resize();
 refresh(); setInterval(refresh, 4000);
 requestAnimationFrame(loop);
+if ($('pReceive')) $('pReceive').addEventListener('change', async () => {
+  if (!selected) return;
+  await fetch('/api/limits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ receive: { [selected]: $('pReceive').checked } }) });
+  if (window.guildRefresh) await window.guildRefresh();
+});
 if (params.get('open')) setTimeout(() => openPanel(params.get('open')), 300);
 if (params.has('log')) setTimeout(openLog, 300);

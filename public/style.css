@@ -284,6 +284,16 @@ select { font: 15px var(--pix); color: var(--sand); background: var(--ink); bord
 .queue-strip h3 { font: 10px var(--pixel); color: var(--sand); margin: 2px 0 14px; display: flex; align-items: center; gap: 10px; }
 .qqueue { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .needs-pill { border: 0; cursor: pointer; font: inherit; }
+.usage { display: inline-flex; gap: 6px; align-items: center; }
+.usage button { border: 0; cursor: pointer; background: var(--ink); color: var(--sand); box-shadow: inset 0 0 0 2px var(--navy); font: 9px var(--pixel); padding: 6px 8px; }
+.usage button:hover { box-shadow: inset 0 0 0 2px var(--amber); }
+.card .qfrom, .card .qpreview { grid-column: 2; }
+.qfrom { display: block; margin-top: 4px; color: var(--plum); font: 14px/1.4 var(--pix); }
+.mem-edit { display: flex; flex-direction: column; gap: 10px; }
+.mem-edit textarea { width: 100%; min-height: 240px; }
+.check { display: flex; align-items: center; gap: 8px; color: var(--sand); font: 11px var(--pix); margin-top: 8px; }
+.limits-form { display: grid; gap: 10px; margin-top: 14px; }
+.limits-form .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .needs-pill:hover { box-shadow: inset 0 0 0 2px var(--amber); }
 .need { padding: 14px; display: grid; gap: 8px; }
 .need .who { font: 13px var(--pix); color: var(--crimson); }

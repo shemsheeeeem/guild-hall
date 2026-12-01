@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const os = require('os');
 const { spawn, spawnSync } = require('child_process');
 const Sched = require('./lib/schedule');
+const Guard = require('./lib/guard');
 
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -22,6 +23,8 @@ const RECRUITS_FILE = path.join(DATA, 'recruits.json');
 const NAMES_FILE = path.join(DATA, 'names.json');
 const DRYRUN_LOG = path.join(DATA, 'webhook-dryrun.log');
 const SCHEDULES_FILE = path.join(DATA, 'schedules.json');
+const LIMITS_FILE = path.join(DATA, 'limits.json');
+const USAGE_FILE = path.join(DATA, 'usage.json');
 const UPLOADS = path.join(DATA, 'quest-uploads');
 
 // Grok Bot webhook. The sender key is read from the environment at start-up only;
@@ -122,6 +125,8 @@ function clearQuestionPatch(q) {
 }
 const RESULTS = path.join(DATA, 'results');
 const MEMORY = path.join(DATA, 'memory');
+const GUILD_MEMORY = path.join(MEMORY, 'guild.md');
+const ADVENTURER_MEMORY = path.join(MEMORY, 'adventurers');
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.ttf': 'font/ttf', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
@@ -130,6 +135,7 @@ const MIME = {
 fs.mkdirSync(DATA, { recursive: true });
 fs.mkdirSync(RESULTS, { recursive: true });
 fs.mkdirSync(MEMORY, { recursive: true });
+fs.mkdirSync(ADVENTURER_MEMORY, { recursive: true });
 fs.mkdirSync(UPLOADS, { recursive: true });
 if (!fs.existsSync(QUEST_LOG)) fs.writeFileSync(QUEST_LOG, '');
 
@@ -149,10 +155,26 @@ function geminiPartsFor(task, attachments) {
   }
   return parts;
 }
+function engineStub(kind) {
+  if (process.env.GUILD_HALL_STUB_ENGINES !== '1') return null;
+  let text = process.env.GUILD_HALL_STUB_REPLY || '';
+  try { const file = fs.readFileSync(path.join(DATA, 'stub-reply.txt'), 'utf8'); if (file.trim()) text = file; } catch { /* use the env reply */ }
+  if (!text.trim()) text = 'Stubbed answer.';
+  if (kind === 'claude') {
+    const limit = parseClaudeLimit(text);
+    if (limit) return { ok: false, error: limit, limit: true };
+    return { ok: true, text, model: 'stub-claude' };
+  }
+  return { ok: true, text, model: 'stub-gemini', usage: { requests: 1, tokens: 11 } };
+}
 async function runGeminiModels(task, system = GEMINI_SYSTEM, attachments = []) {
+  const stub = engineStub('gemini');
+  if (stub) return stub;
   if (!GEMINI_KEY) return { ok: false, error: 'Gemini key not configured' };
   const deadline = Date.now() + GEMINI_TIMEOUT_MS;
   let lastErr = 'no model available';
+  let requests = 0;
+  let tokens = 0;
   for (const model of GEMINI_MODELS) {
     const left = deadline - Date.now();
     if (left < 5000) { lastErr = 'timed out (5 min)'; break; }
@@ -163,9 +185,13 @@ async function runGeminiModels(task, system = GEMINI_SYSTEM, attachments = []) {
         body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: geminiPartsFor(task, attachments) }] }),
       });
       const j = await r.json().catch(() => ({}));
+      requests += 1;
+      const meta = j.usageMetadata || {};
+      const counted = Number(meta.totalTokenCount);
+      tokens += Number.isFinite(counted) && counted > 0 ? counted : (Number(meta.promptTokenCount) || 0) + (Number(meta.candidatesTokenCount) || 0);
       if (r.ok) {
         const text = (j.candidates?.[0]?.content?.parts || []).map((p) => p.text || '').join('').trim();
-        if (text) return { ok: true, text, model: j.modelVersion || model };
+        if (text) return { ok: true, text, model: j.modelVersion || model, usage: { requests, tokens } };
         lastErr = `${model}: empty response (${j.candidates?.[0]?.finishReason || 'unknown'})`;
       } else {
         lastErr = `${model}: HTTP ${r.status}${j.error?.status ? ' ' + j.error.status : ''}`;
@@ -173,7 +199,7 @@ async function runGeminiModels(task, system = GEMINI_SYSTEM, attachments = []) {
       }
     } catch (e) { lastErr = `${model}: ${e.name === 'TimeoutError' ? 'timed out' : 'request failed'}`; }
   }
-  return { ok: false, error: lastErr };
+  return { ok: false, error: lastErr, usage: { requests, tokens } };
 }
 // ── Claude (Claude Code CLI, subscription login; never an API key) ───────────
 // Credentials live in ~/.claude and must never be logged, copied, or written to .env.
@@ -216,6 +242,8 @@ function isClaudeSignedIn() {
   return loggedIn;
 }
 function runClaudeModels(task, system = CLAUDE_SYSTEM, attachments = []) {
+  const stub = engineStub('claude');
+  if (stub) return Promise.resolve(stub);
   return new Promise((resolve) => {
     let work;
     try { work = fs.mkdtempSync(path.join(os.tmpdir(), 'guild-hall-claude-')); }
@@ -275,7 +303,7 @@ function runClaudeModels(task, system = CLAUDE_SYSTEM, attachments = []) {
         }
         return done({ ok: true, text, model: 'claude' });
       }
-      return done({ ok: false, error: err || 'Claude returned an empty answer.' });
+      return done({ ok: false, error: 'Claude returned an empty answer.' });
     });
   });
 }
@@ -651,29 +679,145 @@ async function handleRename(req, res) {
 loadRecruits();
 loadNames();
 
-function finishLocalQuest(q, r, engineLabel) {
+function readMemoryFile(file) { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } }
+function memoryFileFor(bot) {
+  if (bot == null) return GUILD_MEMORY;
+  if (!/^[a-z0-9-]+$/.test(bot) || !BOTS.includes(bot)) return null;
+  return path.join(ADVENTURER_MEMORY, bot + '.md');
+}
+function appendMemory(bot, note) {
+  const clean = Guard.redact(String(note || '')).trim().slice(0, Guard.NOTE_CAP);
+  if (!clean) return '';
+  const file = memoryFileFor(bot);
+  if (!file) return '';
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const prev = readMemoryFile(file);
+  const line = `- ${Guard.shanghaiDay(new Date())}: ${clean}`;
+  let next = (prev.trim() ? prev.replace(/\s+$/, '') + '\n' : '') + line + '\n';
+  if (next.length > 20000) next = next.slice(-20000);
+  fs.writeFileSync(file, next);
+  return clean;
+}
+function writeMemory(bot, content) {
+  const file = memoryFileFor(bot);
+  if (!file) return null;
+  const clean = Guard.redact(String(content == null ? '' : content)).slice(0, 20000);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  if (!clean.trim()) { try { fs.unlinkSync(file); } catch { /* already gone */ } return ''; }
+  fs.writeFileSync(file, clean.endsWith('\n') ? clean : clean + '\n');
+  return clean;
+}
+function memoryFor(bot) { return Guard.memoryWindow(readMemoryFile(memoryFileFor(bot) || ''), readMemoryFile(GUILD_MEMORY)); }
+function localPrompt(bot, task, rec, fallback) {
+  const system = (rec ? recruitPersona(rec) : fallback) + '\n\n' + Guard.MEMORY_INSTRUCTIONS;
+  const mem = memoryFor(bot);
+  const user = mem ? `Memory you already have:\n${mem}\n\nQuest:\n${task}` : task;
+  return { system, user };
+}
+let limits = { allowHandoffs: true, dailyQuests: {}, geminiTokens: null, perHour: 10, receive: {} };
+let usage = { days: {} };
+function loadLimits() {
+  try {
+    const j = JSON.parse(fs.readFileSync(LIMITS_FILE, 'utf8'));
+    limits = {
+      allowHandoffs: j.allowHandoffs !== false,
+      dailyQuests: j.dailyQuests && typeof j.dailyQuests === 'object' ? j.dailyQuests : {},
+      geminiTokens: Guard.numberOrNull(j.geminiTokens),
+      perHour: j.perHour == null || j.perHour === '' ? 10 : Guard.numberOrNull(j.perHour),
+      receive: j.receive && typeof j.receive === 'object' ? j.receive : {},
+    };
+    if (limits.perHour == null) limits.perHour = 10;
+  } catch { limits = { allowHandoffs: true, dailyQuests: {}, geminiTokens: null, perHour: 10, receive: {} }; }
+}
+function saveLimits() {
+  const tmp = LIMITS_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(limits, null, 2));
+  fs.renameSync(tmp, LIMITS_FILE);
+}
+function loadUsage() {
+  try { const j = JSON.parse(fs.readFileSync(USAGE_FILE, 'utf8')); usage = j && j.days ? j : { days: {} }; }
+  catch { usage = { days: {} }; }
+}
+function saveUsage() {
+  const days = usage.days || {};
+  const keys = Object.keys(days).sort();
+  for (const k of keys.slice(0, Math.max(0, keys.length - 14))) delete days[k];
+  const tmp = USAGE_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ days }, null, 2));
+  fs.renameSync(tmp, USAGE_FILE);
+}
+function bumpUsage(engine, patch) {
+  const day = Guard.shanghaiDay(new Date());
+  usage.days[day] = usage.days[day] || {};
+  const row = usage.days[day][engine] || { quests: 0, requests: 0, tokens: 0, limitMessage: '', resetAt: '' };
+  if (patch.quests) row.quests += patch.quests;
+  if (patch.requests) row.requests += patch.requests;
+  if (patch.tokens) row.tokens += patch.tokens;
+  if (patch.limitMessage) { row.limitMessage = String(patch.limitMessage).slice(0, 200); row.resetAt = patch.resetAt || ''; }
+  usage.days[day][engine] = row;
+  saveUsage();
+}
+function usageEngine(bot) {
+  const e = ENGINE[bot] || 'grokbot';
+  return e === 'gemini' || e === 'claude' || e === 'cursor' ? e : 'grokbot';
+}
+function currentCaps() {
+  return { perHour: limits.perHour == null ? 10 : limits.perHour, dailyQuests: limits.dailyQuests || {}, geminiTokens: limits.geminiTokens };
+}
+function canReceive(id) { return !limits.receive || limits.receive[id] !== false; }
+function directory() {
+  return BOTS.map((id) => ({ id, name: displayName(id), canReceive: canReceive(id) }));
+}
+function chainBots(quest) {
+  const bots = [];
+  let cur = quest;
+  const seen = new Set();
+  const all = allQuests();
+  while (cur && !seen.has(cur.id)) {
+    seen.add(cur.id);
+    if (cur.bot) bots.push(cur.bot);
+    if (cur.from) bots.push(cur.from);
+    cur = cur.parentId ? all.find((q) => q.id === cur.parentId) : null;
+  }
+  return [...new Set(bots)];
+}
+async function finishLocalQuest(q, r, engineLabel) {
+  if (engineLabel === 'Gemini' && r && r.usage) bumpUsage('gemini', { requests: r.usage.requests || 0, tokens: r.usage.tokens || 0 });
+  if (engineLabel === 'Claude' && r && r.limit) bumpUsage('claude', { limitMessage: r.error, resetAt: Guard.claudeResetIso(r.error) });
   if (r.ok) {
-    const resultFile = saveResult(q, r.text, { engine: engineLabel, model: r.model });
-    appendUpdate(q.id, { status: 'Done', resultFile, model: r.model, finishedAt: new Date().toISOString() });
+    const parsed = Guard.parseReply(r.text);
+    for (const note of parsed.notes) appendMemory(note.scope === 'guild' ? null : q.bot, note.note);
+    let shown = parsed.visible;
+    if (parsed.handoffs.length && limits.allowHandoffs === false) shown = (shown ? shown + '\n\n' : '') + 'Handoffs are turned off, so this was not passed on.';
+    const resultFile = saveResult(q, shown, { engine: engineLabel, model: r.model });
+    appendUpdate(q.id, { status: 'Done', resultFile, resultPreview: shown.slice(0, 400), model: r.model, finishedAt: new Date().toISOString() });
     setBot(q.bot, { status: 'Done', task: q.task });
+    if (limits.allowHandoffs !== false) {
+      for (const h of parsed.handoffs) {
+        try { await performHandoff({ fromQuestId: q.id, to: h.to, task: h.task }); }
+        catch (e) { console.error('handoff', e.message); }
+      }
+    }
   } else {
     appendUpdate(q.id, { status: 'Failed', error: r.error, finishedAt: new Date().toISOString() });
     setBot(q.bot, { status: 'Error', task: q.task });
-    console.error(`${engineLabel} quest ${q.id} failed: ${r.error}`);
+    console.error(`${engineLabel} quest ${q.id} failed`);
   }
-  pumpQueue(q.bot).catch((e) => console.error('queue', e.message));
+  await pumpQueue(q.bot);
 }
 async function runGeminiQuest(q) {
   const rec = recruitById(q.bot);
   const attachments = (resolveAttachments((q.attachments || []).map((a) => a.id || a)).list) || [];
-  const r = await runGeminiModels(q.task, rec ? recruitPersona(rec) : GEMINI_SYSTEM, attachments);
-  finishLocalQuest(q, r, 'Gemini');
+  const prompt = localPrompt(q.bot, q.task, rec, GEMINI_SYSTEM);
+  const r = await runGeminiModels(prompt.user, prompt.system, attachments);
+  await finishLocalQuest(q, r, 'Gemini');
 }
 async function runClaudeQuest(q) {
   const rec = recruitById(q.bot);
   const attachments = (resolveAttachments((q.attachments || []).map((a) => a.id || a)).list) || [];
-  const r = await runClaudeModels(q.task, rec ? recruitPersona(rec) : CLAUDE_SYSTEM, attachments);
-  finishLocalQuest(q, r, 'Claude');
+  const prompt = localPrompt(q.bot, q.task, rec, CLAUDE_SYSTEM);
+  const r = await runClaudeModels(prompt.user, prompt.system, attachments);
+  await finishLocalQuest(q, r, 'Claude');
 }
 
 function botStatus(bot) {
@@ -697,13 +841,14 @@ async function dispatchQuest(quest) {
   const resolved = resolveAttachments((live.attachments || []).map((a) => a.id || a));
   const attachments = (resolved.list && resolved.list.length) ? resolved.list : (live.attachments || []);
   if (ENGINE[bot] === 'gemini' || ENGINE[bot] === 'claude') {
+    bumpUsage(ENGINE[bot], { quests: 1 });
     const state = setBot(bot, { status: 'Working', task });
     const runner = ENGINE[bot] === 'claude' ? runClaudeQuest : runGeminiQuest;
     runner(live).catch((e) => console.error(`${ENGINE[bot]} quest crashed:`, e.message));
     return { code: 201, body: { ok: true, delivered: true, engine: ENGINE[bot], quest: live, state } };
   }
   const state = setBot(bot, { status: 'On Quest', task });
-  const body = { action: 'quest', bot, task, ts: live.ts };
+  const body = { action: 'quest', bot, task, ts: live.ts, memory: memoryFor(bot) };
   if (attachments.length) body.attachments = attachments;
   if (rec) {
     body.adventurer = { id: rec.id, name: rec.name, class: rec.cls, title: rec.title, engine: rec.engine === 'grokbot' ? 'grok-bot' : rec.engine };
@@ -712,6 +857,7 @@ async function dispatchQuest(quest) {
     if (rec.engine === 'cursor') { body.bot = 'cursor'; body.requestedBy = rec.id; body.task = `[Persona: ${recruitPersona(rec)}]\n\n${task}`; }
   }
   const hook = await postWebhook(body);
+  if (hook.ok) bumpUsage(usageEngine(bot), { quests: 1 });
   if (!hook.ok) {
     appendUpdate(quest.id, { status: 'Posted', error: hook.error });
     fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: hook.error, failedAt: new Date().toISOString() }) + '\n');
@@ -724,11 +870,21 @@ async function pumpQueue(bot) {
   pumping.add(bot);
   try {
     if (botIsBusy(bot)) return;
-    const next = queuedFor(bot)[0];
+    const next = queuedFor(bot).find((q) => !q.holdReason);
     if (next) await dispatchQuest(next);
   } finally { pumping.delete(bot); }
 }
-async function createQuest({ bot, task, attachments, scheduleId }) {
+function holdQuest(quest, decision) {
+  quest.status = 'Queued';
+  quest.holdReason = decision.hold === 'limit' ? 'held: limit reached' : (decision.reason || 'held: needs you');
+  quest.holdDay = Guard.shanghaiDay(new Date());
+  quest.queuePos = queuedFor(quest.bot).reduce((m, q) => Math.max(m, q.queuePos | 0), 0) + 1;
+  if (decision.hold === 'needs') quest.question = { text: decision.question, options: ['Run it', 'Cancel'], askedAt: new Date().toISOString() };
+  fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
+  if (decision.hold === 'needs' && !botIsBusy(quest.bot)) setBot(quest.bot, { status: 'Question', task: quest.task });
+  return { code: 201, body: { ok: true, queued: true, held: true, delivered: false, quest, state: readState() } };
+}
+async function createQuest({ bot, task, attachments, scheduleId, parentId, from, hop, bypassHold, forceHold }) {
   const rec = recruitById(bot);
   if (rec && rec.status === 'summoning') return { code: 409, body: { ok: false, error: `${rec.name} is still being summoned. Try again once they arrive.` } };
   if (rec && rec.status === 'failed') return { code: 409, body: { ok: false, error: `${rec.name}'s summoning failed. Dismiss them and recruit again.` } };
@@ -736,6 +892,11 @@ async function createQuest({ bot, task, attachments, scheduleId }) {
   if (attachments && attachments.length) quest.attachments = attachments.map((a) => ({ id: a.id, filename: a.filename, mime: a.mime }));
   if (rec && rec.engine === 'cursor') quest.routeAs = 'cursor';
   if (scheduleId) quest.scheduleId = scheduleId;
+  if (parentId) { quest.parentId = parentId; quest.from = from; quest.hop = hop || 1; }
+  if (!bypassHold) {
+    const decision = forceHold || Guard.limitDecision({ engine: usageEngine(bot), bot, task, now: new Date(), quests: allQuests(), usage: usage.days, caps: currentCaps() });
+    if (decision) return holdQuest(quest, decision);
+  }
   if (botIsBusy(bot)) {
     quest.status = 'Queued';
     quest.queuePos = queuedFor(bot).reduce((m, q) => Math.max(m, q.queuePos | 0), 0) + 1;
@@ -744,6 +905,29 @@ async function createQuest({ bot, task, attachments, scheduleId }) {
   }
   fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
   return dispatchQuest(quest);
+}
+async function performHandoff({ fromQuestId, to, task }) {
+  const parent = allQuests().find((q) => q.id === fromQuestId);
+  if (!parent) return { code: 404, body: { ok: false, error: 'No such quest.' } };
+  const kids = allQuests().filter((q) => q.parentId === parent.id && q.status !== 'Cancelled');
+  const check = Guard.handoffCheck({
+    allow: limits.allowHandoffs !== false, to, task, parentHop: parent.hop || 0,
+    chainBots: chainBots(parent), childCount: kids.length, directory: directory(),
+  });
+  if (!check.ok) return { code: limits.allowHandoffs === false ? 403 : 400, body: { ok: false, error: check.error } };
+  const made = await createQuest({
+    bot: check.to, task: String(task || '').trim(), attachments: [],
+    parentId: parent.id, from: parent.bot, hop: check.hop,
+    forceHold: check.held === 'needs' ? { hold: 'needs', question: check.question } : null,
+  });
+  return made;
+}
+async function releaseHeld(q) {
+  appendUpdate(q.id, { holdReason: null, holdDay: null });
+  if (botStatus(q.bot) === 'Question') setBot(q.bot, { status: 'Idle', task: '' });
+  const live = allQuests().find((x) => x.id === q.id) || q;
+  if (botIsBusy(live.bot)) return { code: 201, body: { ok: true, queued: true, delivered: false, quest: { ...live, holdReason: null }, state: readState() } };
+  return dispatchQuest({ ...live, holdReason: null, status: 'Queued' });
 }
 async function handleQuest(req, res) {
   let payload;
@@ -854,6 +1038,17 @@ async function handleQuestAnswer(req, res, id) {
     question.answerNotifyError = String(hook.error || 'webhook request failed').slice(0, 300);
     fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: question.answerNotifyError, failedAt: new Date().toISOString() }) + '\n');
   }
+  if (q.holdReason) {
+    appendUpdate(q.id, { question });
+    if (/^cancel$/i.test(parsed.answer)) {
+      appendUpdate(q.id, { status: 'Cancelled', holdReason: null, cancelledAt: new Date().toISOString() });
+      if (botStatus(q.bot) === 'Question') setBot(q.bot, { status: 'Idle', task: '' });
+      await pumpQueue(q.bot);
+      return send(res, 200, { ok: true, notified: !!hook.ok, cancelled: true, answerNotifyError: question.answerNotifyError, quest: { ...q, status: 'Cancelled', question }, state: readState() });
+    }
+    const released = await releaseHeld(q);
+    return send(res, released.code, { ...released.body, notified: !!hook.ok, answerNotifyError: question.answerNotifyError });
+  }
   appendUpdate(q.id, { status: 'Working', question });
   const state = setBot(q.bot, { status: 'Working', task: q.task || '' });
   return send(res, 200, { ok: true, notified: !!hook.ok, answerNotifyError: question.answerNotifyError, quest: { ...q, status: 'Working', question }, state });
@@ -872,6 +1067,12 @@ async function handleQuestDismiss(res, id) {
   if (!hook.ok) {
     question.answerNotifyError = String(hook.error || 'webhook request failed').slice(0, 300);
     fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: question.answerNotifyError, failedAt: new Date().toISOString() }) + '\n');
+  }
+  if (q.holdReason && !q.startedAt) {
+    appendUpdate(q.id, { status: 'Cancelled', question, holdReason: null, cancelledAt: new Date().toISOString() });
+    if (botStatus(q.bot) === 'Question') setBot(q.bot, { status: 'Idle', task: '' });
+    await pumpQueue(q.bot);
+    return send(res, 200, { ok: true, notified: !!hook.ok, dismissed: true, answerNotifyError: question.answerNotifyError, quest: { ...q, status: 'Cancelled', question }, state: readState() });
   }
   appendUpdate(q.id, { status: 'Working', question });
   const state = setBot(q.bot, { status: 'Working', task: q.task || '' });
@@ -905,11 +1106,94 @@ function engineAvailability() {
 }
 function listMemory() {
   let files = [];
-  try { files = fs.readdirSync(MEMORY).filter((f) => f.endsWith('.md')).sort(); } catch {}
+  try { files = fs.readdirSync(MEMORY).filter((f) => f.endsWith('.md') && f !== 'guild.md').sort(); } catch {}
   return files.map((f) => {
     const p = path.join(MEMORY, f); const st = fs.statSync(p);
     return { name: f, updated: st.mtime.toISOString(), content: fs.readFileSync(p, 'utf8').slice(0, 100000) };
   });
+}
+function memoryBook() {
+  let guildUpdated = null;
+  try { guildUpdated = fs.statSync(GUILD_MEMORY).mtime.toISOString(); } catch { /* none yet */ }
+  return {
+    guild: { content: readMemoryFile(GUILD_MEMORY).slice(0, 20000), updated: guildUpdated },
+    adventurers: BOTS.map((id) => {
+      const file = memoryFileFor(id);
+      let updated = null;
+      try { updated = fs.statSync(file).mtime.toISOString(); } catch { /* none yet */ }
+      return { id, name: displayName(id), content: readMemoryFile(file || '').slice(0, 20000), updated, canReceiveHandoffs: canReceive(id) };
+    }),
+    allowHandoffs: limits.allowHandoffs !== false,
+    files: listMemory(),
+  };
+}
+function publicUsage() {
+  const day = Guard.shanghaiDay(new Date());
+  const row = (usage.days && usage.days[day]) || {};
+  const blank = () => ({ quests: 0, requests: 0, tokens: 0, limitMessage: '', resetAt: '' });
+  const pick = (key) => ({ ...blank(), ...(row[key] || {}) });
+  return {
+    day,
+    engines: { gemini: pick('gemini'), claude: pick('claude'), grokbot: pick('grokbot'), cursor: pick('cursor') },
+    limits: {
+      allowHandoffs: limits.allowHandoffs !== false,
+      dailyQuests: limits.dailyQuests || {},
+      geminiTokens: limits.geminiTokens,
+      perHour: limits.perHour == null ? 10 : limits.perHour,
+      receive: limits.receive || {},
+    },
+  };
+}
+function applyLimits(payload) {
+  if (!payload || typeof payload !== 'object') return { error: 'Invalid limits.' };
+  if (payload.allowHandoffs != null) limits.allowHandoffs = !!payload.allowHandoffs;
+  if (payload.perHour != null && payload.perHour !== '') {
+    const n = Guard.numberOrNull(payload.perHour);
+    if (n == null || n > 100) return { error: 'Quests per hour must be a whole number from 0 to 100.' };
+    limits.perHour = n;
+  }
+  if (payload.geminiTokens != null) {
+    if (payload.geminiTokens === '') limits.geminiTokens = null;
+    else {
+      const n = Guard.numberOrNull(payload.geminiTokens);
+      if (n == null) return { error: 'Gemini token cap must be a number, or empty for no cap.' };
+      limits.geminiTokens = n;
+    }
+  }
+  if (payload.dailyQuests && typeof payload.dailyQuests === 'object') {
+    limits.dailyQuests = { ...(limits.dailyQuests || {}) };
+    for (const key of ['gemini', 'claude', 'grokbot', 'cursor']) {
+      if (payload.dailyQuests[key] == null) continue;
+      if (payload.dailyQuests[key] === '') { limits.dailyQuests[key] = null; continue; }
+      const n = Guard.numberOrNull(payload.dailyQuests[key]);
+      if (n == null) return { error: 'A daily quest cap must be a number, or empty for no cap.' };
+      limits.dailyQuests[key] = n;
+    }
+  }
+  if (payload.receive && typeof payload.receive === 'object') {
+    limits.receive = { ...(limits.receive || {}) };
+    for (const [id, on] of Object.entries(payload.receive)) {
+      if (!/^[a-z0-9-]+$/.test(id) || !BOTS.includes(id)) continue;
+      limits.receive[id] = !!on;
+    }
+  }
+  saveLimits();
+  return { ok: true };
+}
+async function liftLimitHolds() {
+  const now = new Date();
+  const day = Guard.shanghaiDay(now);
+  for (const q of allQuests()) {
+    if (normalizeQuestStatus(q.status) !== 'Queued' || q.holdReason !== 'held: limit reached') continue;
+    if (q.holdDay === day) continue;
+    const still = Guard.limitDecision({
+      engine: usageEngine(q.bot), bot: q.bot, task: q.task, now,
+      quests: allQuests().filter((x) => x.id !== q.id), usage: usage.days, caps: currentCaps(),
+    });
+    if (still && still.hold === 'limit') continue;
+    appendUpdate(q.id, { holdReason: null, holdDay: null });
+    await pumpQueue(q.bot);
+  }
 }
 let schedules = [];
 function loadSchedules() {
@@ -1021,6 +1305,8 @@ function automations() {
   };
 }
 loadSchedules();
+loadLimits();
+loadUsage();
 
 function serveStatic(req, res, pathname) {
   if (pathname === '/') pathname = '/index.html';
@@ -1042,7 +1328,57 @@ const server = http.createServer(async (req, res) => {
     }
     const m = url.pathname.match(/^\/api\/results\/([a-z0-9-]+)$/i);
     if (m && req.method === 'GET') { const t = readResult(m[1]); return t == null ? send(res, 404, { ok: false, error: 'No result' }) : send(res, 200, { id: m[1], markdown: t }); }
-    if (url.pathname === '/api/memory' && req.method === 'GET') return send(res, 200, { files: listMemory() });
+    if (url.pathname === '/api/memory' && req.method === 'GET') return send(res, 200, memoryBook());
+    if (url.pathname === '/api/memory/guild' && (req.method === 'PUT' || req.method === 'POST')) {
+      let payload; try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      if (typeof payload.content !== 'string') return send(res, 400, { ok: false, error: 'Content must be text.' });
+      const content = writeMemory(null, payload.content);
+      return send(res, 200, { ok: true, content, memory: memoryBook() });
+    }
+    if (url.pathname === '/api/memory/guild' && req.method === 'DELETE') {
+      writeMemory(null, '');
+      return send(res, 200, { ok: true, memory: memoryBook() });
+    }
+    const mem = url.pathname.match(/^\/api\/memory\/([a-z0-9-]+)$/i);
+    if (mem && req.method === 'POST') {
+      if (!isLoopback(req)) return send(res, 403, { ok: false, error: 'Memory notes are only accepted from localhost' });
+      let payload; try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const bot = mem[1].toLowerCase();
+      if (!BOTS.includes(bot)) return send(res, 404, { ok: false, error: 'No such adventurer.' });
+      const scope = payload.scope === 'guild' ? 'guild' : payload.scope === 'self' ? 'self' : '';
+      if (!scope) return send(res, 400, { ok: false, error: 'Scope must be self or guild.' });
+      if (typeof payload.note !== 'string' || !payload.note.trim()) return send(res, 400, { ok: false, error: 'Note must be text.' });
+      const note = appendMemory(scope === 'guild' ? null : bot, payload.note);
+      if (!note) return send(res, 400, { ok: false, error: 'Note must be text.' });
+      return send(res, 200, { ok: true, bot, scope, note });
+    }
+    if (mem && req.method === 'PUT') {
+      let payload; try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const bot = mem[1].toLowerCase();
+      if (!BOTS.includes(bot)) return send(res, 404, { ok: false, error: 'No such adventurer.' });
+      if (typeof payload.content !== 'string') return send(res, 400, { ok: false, error: 'Content must be text.' });
+      const content = writeMemory(bot, payload.content);
+      return send(res, 200, { ok: true, content, memory: memoryBook() });
+    }
+    if (mem && req.method === 'DELETE') {
+      const bot = mem[1].toLowerCase();
+      if (!BOTS.includes(bot)) return send(res, 404, { ok: false, error: 'No such adventurer.' });
+      writeMemory(bot, '');
+      return send(res, 200, { ok: true, memory: memoryBook() });
+    }
+    if (url.pathname === '/api/handoff' && req.method === 'POST') {
+      if (!isLoopback(req)) return send(res, 403, { ok: false, error: 'Handoffs are only accepted from localhost' });
+      let payload; try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const made = await performHandoff({ fromQuestId: String(payload.fromQuestId || ''), to: payload.to, task: payload.task });
+      return send(res, made.code, made.body);
+    }
+    if (url.pathname === '/api/usage' && req.method === 'GET') return send(res, 200, publicUsage());
+    if (url.pathname === '/api/limits' && req.method === 'POST') {
+      let payload; try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const applied = applyLimits(payload);
+      if (applied.error) return send(res, 400, { ok: false, error: applied.error });
+      return send(res, 200, { ok: true, ...publicUsage() });
+    }
     if (url.pathname === '/api/automations' && req.method === 'GET') return send(res, 200, automations());
     if (url.pathname === '/api/schedules' && req.method === 'GET') return send(res, 200, { schedules: schedules.map(publicSchedule) });
     if (url.pathname === '/api/schedules' && req.method === 'POST') {
@@ -1077,11 +1413,18 @@ const server = http.createServer(async (req, res) => {
     const up = url.pathname.match(/^\/api\/quest-uploads\/([a-f0-9]{24})$/i);
     if (up && req.method === 'GET') return handleGetUpload(req, res, up[1].toLowerCase());
     if (url.pathname === '/api/quest' && req.method === 'POST') return await handleQuest(req, res);
-    const ans = url.pathname.match(/^\/api\/quest\/([a-z0-9-]+)\/(answer|dismiss|cancel|front)$/i);
+    const ans = url.pathname.match(/^\/api\/quest\/([a-z0-9-]+)\/(answer|dismiss|cancel|front|release)$/i);
     if (ans && req.method === 'POST' && ans[2].toLowerCase() === 'answer') return await handleQuestAnswer(req, res, ans[1]);
     if (ans && req.method === 'POST' && ans[2].toLowerCase() === 'dismiss') return await handleQuestDismiss(res, ans[1]);
     if (ans && req.method === 'POST' && ans[2].toLowerCase() === 'cancel') return handleQuestCancel(res, ans[1]);
     if (ans && req.method === 'POST' && ans[2].toLowerCase() === 'front') return handleQuestFront(res, ans[1]);
+    if (ans && req.method === 'POST' && ans[2].toLowerCase() === 'release') {
+      const q = allQuests().find((x) => x.id === ans[1]);
+      if (!q) return send(res, 404, { ok: false, error: 'No such quest.' });
+      if (normalizeQuestStatus(q.status) !== 'Queued' || !q.holdReason) return send(res, 409, { ok: false, error: 'Only a held quest can be released.' });
+      const released = await releaseHeld(q);
+      return send(res, released.code, released.body);
+    }
     if (url.pathname === '/api/status' && req.method === 'POST') return await handleStatus(req, res);
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, url.pathname);
     send(res, 405, { ok: false, error: 'Method not allowed' });
@@ -1119,7 +1462,10 @@ function backfillQuestStatusFromBots() {
 backfillQuestStatusFromBots();
 async function pumpAll() { for (const bot of BOTS.slice()) await pumpQueue(bot); }
 pumpAll().catch((e) => console.error('queue', e.message));
-setInterval(() => { runDueSchedules().catch((e) => console.error('schedules', e.message)); }, 30000);
+setInterval(() => {
+  runDueSchedules().catch((e) => console.error('schedules', e.message));
+  liftLimitHolds().catch((e) => console.error('limits', e.message));
+}, 30000);
 
 function listenHosts() {
   // An explicit HOST (e.g. 127.0.0.1 in tests) binds only that address.

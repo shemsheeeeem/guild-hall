@@ -40,6 +40,7 @@
         <span class="spill"><i class="pdot working"></i><b id="pillWorking">0</b><span class="lbl"> working</span></span>
         <span class="spill"><i class="pdot quest"></i><b id="pillToday">0</b><span class="lbl"> quests today</span><span class="lbl-short"> today</span></span>
         <button id="needsPill" class="spill needs-pill" type="button" title="Questions waiting on you"><i class="pdot ask"></i><b id="pillNeeds">0</b><span class="lbl"> needs you</span></button>
+        <span class="usage" id="usageBar" title="Today in Asia/Shanghai"></span>
         <button id="muteBtn" class="mute" type="button" aria-pressed="false" title="Mute quest chime" aria-label="Mute quest chime"><i></i></button>
       </div>
     </header>
@@ -123,6 +124,11 @@
       </div>
     </div>
     <p id="pRole" class="role"></p>
+    <div class="current" id="pMemoryWrap">
+      <span class="label">Memory</span>
+      <p id="pMemory"></p>
+      <label class="check"><input id="pReceive" type="checkbox"> Can receive handoffs</label>
+    </div>
     <div class="current"><span class="label">Current quest</span><p id="pTask"></p></div>
     <div id="dismissWrap" hidden><button id="dismissBtn" class="btn ghost danger" type="button">Dismiss from the guild</button></div>
     <div id="pResultWrap" hidden>

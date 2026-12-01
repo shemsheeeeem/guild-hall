@@ -57,7 +57,21 @@ function renderParty() {
   }
   for (const b of box.children) { const st = statusOf(b.dataset.id), info = STATUS_INFO[st] || STATUS_INFO.Idle; b.querySelector('i').className = info.c; b.querySelector('em').textContent = info.t; b.querySelector('em').style.fontStyle = 'normal'; }
 }
+function renderUsage() {
+  const bar = el('usageBar'); if (!bar) return;
+  const engines = (window.usage && window.usage.engines) || {};
+  const g = engines.gemini || {}, c = engines.claude || {}, k = engines.grokbot || {}, r = engines.cursor || {};
+  const chip = (label, text, title) => `<button type="button" title="${esc(title || 'Today in Asia/Shanghai')}">${esc(label)} ${esc(text)}</button>`;
+  bar.innerHTML = [
+    chip('Gemini', `${g.requests || 0} req · ${g.tokens || 0} tok`),
+    chip('Claude', `${c.quests || 0}${c.limitMessage ? ' · limited' : ''}`, c.limitMessage || 'Claude quests today'),
+    chip('Grok', String(k.quests || 0)),
+    chip('Cursor', String(r.quests || 0)),
+  ].join('');
+  bar.querySelectorAll('button').forEach((b) => { b.onclick = () => { location.hash = '#/automations'; }; });
+}
 function renderPills() {
+  renderUsage();
   renderParty();
   const st = state.bots || {};
   el('pillWorking').textContent = Object.values(st).filter((b) => b.status === 'Working' || b.status === 'On Quest').length;
@@ -139,16 +153,25 @@ function questCard(q) {
   const b = document.createElement('button'); b.type = 'button'; b.className = 'card-main';
   const preview = finished && (q.resultPreview || q.error) ? `<span class="qpreview">${esc(q.resultPreview || q.error)}</span>` : '';
   const askTag = openQ ? '<span class="tag ask">Needs your answer</span>' : '';
+  const holdTag = q.holdReason ? `<span class="tag ask">${esc(q.holdReason)}</span>` : '';
+  const from = q.from ? `<span class="qfrom">↳ from ${esc(nameOf(q.from))}</span>` : '';
+  const kids = quests.filter((c) => c.parentId === q.id);
+  const kidBlock = !kids.length ? '' : (kids.every((c) => normQuestStatus(c.status) === 'Done')
+    ? kids.map((c) => `<span class="qpreview">${esc(nameOf(c.bot))}: ${esc(c.resultPreview || c.task)}</span>`).join('')
+    : `<span class="qfrom">${kids.length} handoff${kids.length === 1 ? '' : 's'} still out</span>`);
   b.innerHTML = `<span class="who">${esc(nameOf(q.bot))}<time>${esc(ago(q.finishedAt || q.ts))}</time></span><span class="task">${esc(q.task)}</span>
-    <span class="tags">${questBadge(st)}${engineTag(q.engine)}${askTag}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>${preview}${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
+    <span class="tags">${questBadge(st)}${engineTag(q.engine)}${askTag}${holdTag}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>${from}${kidBlock}${preview}${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
   if (c) b.prepend(face(c));
   b.addEventListener('click', () => openQuest(q));
   wrap.append(b);
   if (st === 'Queued') {
     const bar = document.createElement('div');
     bar.className = 'qqueue';
-    bar.innerHTML = `<span class="tag ask">Queued #${esc(q.queuePos || '')}</span><button type="button" class="btn ghost tiny qfront">To the front</button><button type="button" class="btn ghost tiny qcancel">Cancel</button>`;
+    const release = q.holdReason === 'held: limit reached' ? '<button type="button" class="btn tiny qrelease">Release</button>' : '';
+    bar.innerHTML = `<span class="tag ask">Queued #${esc(q.queuePos || '')}</span>${release}<button type="button" class="btn ghost tiny qfront">To the front</button><button type="button" class="btn ghost tiny qcancel">Cancel</button>`;
     bar.addEventListener('click', (e) => e.stopPropagation());
+    const rel = bar.querySelector('.qrelease');
+    if (rel) rel.onclick = async () => { await fetch('/api/quest/' + encodeURIComponent(q.id) + '/release', { method: 'POST' }); await window.guildRefresh(); };
     bar.querySelector('.qfront').onclick = async () => { await fetch('/api/quest/' + encodeURIComponent(q.id) + '/front', { method: 'POST' }); await window.guildRefresh(); };
     bar.querySelector('.qcancel').onclick = async () => { await fetch('/api/quest/' + encodeURIComponent(q.id) + '/cancel', { method: 'POST' }); await window.guildRefresh(); };
     wrap.append(bar);
@@ -204,9 +227,13 @@ async function openQuest(q) {
   const box = el('modalBox');
   box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>${esc(nameOf(q.bot))}'s quest</h2>
     <div class="meta" style="color:var(--steel)">${questBadge(q.status)} · ${engineTag(q.engine)} · posted ${esc(ago(q.ts))}${q.model ? ' · ' + esc(q.model) : ''}</div>
-    <p class="qdetail">${esc(q.task)}</p>${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}<div id="qmAsk"></div><div id="qmHist"></div><div id="qmBody"></div>
+    <p class="qdetail">${esc(q.task)}</p>${q.from ? `<p class="qfrom">↳ from ${esc(nameOf(q.from))}</p>` : ''}${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}<div id="qmKids"></div><div id="qmAsk"></div><div id="qmHist"></div><div id="qmBody"></div>
     <div class="row"><button class="btn ghost" type="button" id="qmOpen">Open ${esc(nameOf(q.bot))}'s panel</button></div>`;
   el('modal').hidden = false;
+  const kids = quests.filter((c) => c.parentId === q.id);
+  if (kids.length && kids.every((c) => normQuestStatus(c.status) === 'Done')) {
+    el('qmKids').innerHTML = kids.map((c) => `<div class="qask answered"><div class="qask-h">↳ ${esc(nameOf(c.bot))}</div><p class="qask-a">${esc(c.resultPreview || c.task)}</p></div>`).join('');
+  }
   const ask = questionEl(q);
   if (ask) el('qmAsk').append(ask);
   const hist = q.questionHistory || [];
@@ -335,7 +362,22 @@ async function renderAutomations() {
         <p class="msg err" id="schMsg"></p>
         <div class="row"><button class="btn" type="submit" id="schSave">Save schedule</button><button class="btn ghost" type="button" id="schCancel" hidden>Cancel edit</button></div>
       </form>
-      <div id="schedList"></div>`;
+      <div id="schedList"></div>
+      <form id="limitsForm" class="limits-form parchment" autocomplete="off">
+        <h3>Limits</h3>
+        <label class="check"><input id="limHandoff" type="checkbox" checked> Allow handoffs</label>
+        <label class="field">Quests per adventurer each hour<input id="limHour" type="number" min="0" max="100" step="1" value="10"></label>
+        <label class="field">Gemini tokens per day (empty means no cap)<input id="limTokens" type="number" min="0" step="1" placeholder="no cap"></label>
+        <div class="grid2">
+          <label class="field">Gemini quests / day<input id="limGem" type="number" min="0" step="1" placeholder="no cap"></label>
+          <label class="field">Claude quests / day<input id="limClaude" type="number" min="0" step="1" placeholder="no cap"></label>
+          <label class="field">Grok quests / day<input id="limGrok" type="number" min="0" step="1" placeholder="no cap"></label>
+          <label class="field">Cursor quests / day<input id="limCursor" type="number" min="0" step="1" placeholder="no cap"></label>
+        </div>
+        <p class="muted">A quest past a cap waits in the queue as “held: limit reached” until you release it, or until midnight in Asia/Shanghai.</p>
+        <p class="msg err" id="limMsg"></p>
+        <button class="btn" type="submit">Save limits</button>
+      </form>`;
     const freq = el('schFreq');
     const syncFreq = () => {
       const v = freq.value;
@@ -347,8 +389,40 @@ async function renderAutomations() {
     el('schCancel').onclick = () => { editingSchedule = null; el('schedFormTitle').textContent = 'New schedule'; el('schCancel').hidden = true; el('schMsg').textContent = ''; };
     el('schedForm').addEventListener('submit', saveSchedule);
     el('schedList').addEventListener('click', onSchedClick);
+    el('limitsForm').addEventListener('submit', saveLimits);
   }
+  fillLimits();
   renderSchedList();
+}
+function fillLimits() {
+  const form = el('limitsForm'); if (!form) return;
+  if (form.contains(document.activeElement)) return;
+  const lim = (window.usage && window.usage.limits) || {};
+  const daily = lim.dailyQuests || {};
+  el('limHandoff').checked = lim.allowHandoffs !== false;
+  el('limHour').value = lim.perHour == null ? 10 : String(lim.perHour);
+  el('limTokens').value = lim.geminiTokens == null ? '' : String(lim.geminiTokens);
+  el('limGem').value = daily.gemini == null ? '' : String(daily.gemini);
+  el('limClaude').value = daily.claude == null ? '' : String(daily.claude);
+  el('limGrok').value = daily.grokbot == null ? '' : String(daily.grokbot);
+  el('limCursor').value = daily.cursor == null ? '' : String(daily.cursor);
+}
+async function saveLimits(e) {
+  e.preventDefault();
+  const msg = el('limMsg'); msg.textContent = '';
+  const blank = (id) => { const v = el(id).value.trim(); return v === '' ? '' : Number(v); };
+  const body = {
+    allowHandoffs: el('limHandoff').checked,
+    perHour: Number(el('limHour').value),
+    geminiTokens: blank('limTokens'),
+    dailyQuests: { gemini: blank('limGem'), claude: blank('limClaude'), grokbot: blank('limGrok'), cursor: blank('limCursor') },
+  };
+  const r = await fetch('/api/limits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) { msg.textContent = j.error || 'Could not save the limits.'; return; }
+  window.usage = j;
+  msg.textContent = 'Saved.';
+  await window.guildRefresh();
 }
 let editingSchedule = null;
 async function saveSchedule(e) {
@@ -380,23 +454,50 @@ async function onSchedClick(e) {
 }
 
 // ── memory ───────────────────────────────────────────────────────────────────
-async function renderMemory(force) {
-  if (!memFiles || force) memFiles = (await fetch('/api/memory').then((r) => r.json()).catch(() => ({ files: [] }))).files;
-  const ul = el('memList'); ul.innerHTML = '';
-  if (!memFiles.length) {
-    ul.innerHTML = '<li class="empty" style="cursor:default">No memory scrolls yet.</li>';
-    el('memReader').innerHTML = '<div class="empty-art">The guild\'s shared notes will appear here.<br><br>Drop Markdown files in <code>data/memory/</code> and they show up as scrolls.</div>';
-    return;
-  }
-  if (!memSel || !memFiles.some((f) => f.name === memSel)) memSel = memFiles[0].name;
-  for (const f of memFiles) {
-    const li = document.createElement('li'); li.className = f.name === memSel ? 'on' : '';
-    li.innerHTML = `<b>${esc(f.name.replace(/\.md$/, ''))}<time>${esc(ago(f.updated))}</time></b><span>${esc(f.content.split('\n').find((l) => l.trim() && !l.startsWith('#')) || '')}</span>`;
-    li.onclick = () => { memSel = f.name; renderMemory(); };
+function memoryEntries() {
+  const book = window.memoryBook || { guild: { content: '', updated: null }, adventurers: [] };
+  const list = [{ id: 'guild', name: 'Guild', content: (book.guild && book.guild.content) || '', updated: book.guild && book.guild.updated }];
+  for (const a of book.adventurers || []) list.push({ id: a.id, name: a.name, content: a.content || '', updated: a.updated });
+  return list;
+}
+function renderMemory() {
+  const entries = memoryEntries();
+  const ul = el('memList'); if (!ul) return;
+  if (!memSel || !entries.some((f) => f.id === memSel)) memSel = 'guild';
+  const typing = document.activeElement && document.activeElement.id === 'memText' && el('memReader').dataset.id === memSel;
+  ul.innerHTML = '';
+  for (const f of entries) {
+    const li = document.createElement('li'); li.className = f.id === memSel ? 'on' : '';
+    const preview = (f.content || '').split('\n').find((l) => l.trim()) || 'Empty';
+    li.innerHTML = `<b>${esc(f.name)}<time>${esc(f.updated ? ago(f.updated) : '')}</time></b><span>${esc(preview)}</span>`;
+    li.onclick = () => { memSel = f.id; renderMemory(); };
     ul.append(li);
   }
-  const f = memFiles.find((x) => x.name === memSel);
-  el('memReader').innerHTML = `<h2>${esc(f.name)}</h2><div class="meta">Read-only · updated ${esc(ago(f.updated))}</div><div class="md">${renderMarkdown(f.content)}</div>`;
+  if (typing) return;
+  const f = entries.find((x) => x.id === memSel);
+  el('memReader').dataset.id = f.id;
+  el('memReader').innerHTML = `<h2>${esc(f.name)}</h2><div class="meta">${f.id === 'guild' ? 'Shared by every adventurer' : 'Only this adventurer'}${f.updated ? ' · ' + esc(ago(f.updated)) : ''}</div>
+    <form class="mem-edit" id="memForm"><textarea id="memText">${esc(f.content || '')}</textarea>
+    <div class="row"><button class="btn" type="submit">Save</button><button class="btn ghost" type="button" id="memClear">Clear</button></div>
+    <p class="msg" id="memMsg"></p></form>`;
+  el('memForm').addEventListener('submit', saveMemory);
+  el('memClear').onclick = clearMemory;
+}
+async function saveMemory(e) {
+  e.preventDefault();
+  const path = memSel === 'guild' ? '/api/memory/guild' : '/api/memory/' + encodeURIComponent(memSel);
+  const r = await fetch(path, { method: memSel === 'guild' ? 'POST' : 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content: el('memText').value }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) { el('memMsg').textContent = j.error || 'Could not save.'; return; }
+  if (j.memory) window.memoryBook = j.memory;
+  el('memMsg').textContent = 'Saved.';
+}
+async function clearMemory() {
+  const path = memSel === 'guild' ? '/api/memory/guild' : '/api/memory/' + encodeURIComponent(memSel);
+  const r = await fetch(path, { method: 'DELETE' });
+  const j = await r.json().catch(() => ({}));
+  if (j.memory) window.memoryBook = j.memory;
+  renderMemory();
 }
 
 // ── adventurers ──────────────────────────────────────────────────────────────
@@ -766,7 +867,8 @@ el('composer').addEventListener('submit', async (e) => {
     const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || 'Failed');
     state = j.state; quests.unshift(j.quest); input.value = ''; input.style.height = 'auto';
     if (composerAttach) composerAttach.clear();
-    if (j.queued) toast(`Queued for ${nameOf(target)}. They will start it when they are free.`);
+    if (j.held) toast((j.quest && j.quest.holdReason) || 'Held.');
+    else if (j.queued) toast(`Queued for ${nameOf(target)}. They will start it when they are free.`);
     else if (j.delivered === false) toast(j.error || 'Not delivered.', true);
     else toast(j.engine === 'gemini' ? 'Gemini is reading the stars…' : j.engine === 'claude' ? 'Claude is opening the archives…' : `Quest sent to ${nameOf(target)}!`);
     const c = byId[target]; for (let i = 0; i < 14; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 0.9 });

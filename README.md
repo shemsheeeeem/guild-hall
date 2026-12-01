@@ -59,4 +59,6 @@ The sidebar's **＋ Add adventurer** opens the recruit form (name, engine, main 
 API: `GET /api/recruits`, `POST /api/recruit {name, engine, mainRole, shouldDo}` (the class is rolled server-side), `DELETE /api/recruit/:id`. Main role is 2–48 characters. What they should do is 8–400 characters. Recruits saved before those fields existed keep working without them.
 
 A bot can pause a quest with `POST /api/status` `{ bot, status: "Question", questId, question, options? }` from localhost. The hall shows the question on that quest's card. `POST /api/quest/:id/answer` `{ answer }` saves the answer, sets the quest back to Working, and POSTs `{ action: "answer", questId, bot, agentId?, question, answer, task }` to the quests webhook. A later Working or Done clears the open question; the answer remains on `questionHistory`.
+
+Quest webhooks include `memory`, the adventurer's notes plus the guild notes, newest first, capped around 4,000 characters. From localhost, `POST /api/memory/:bot` `{ note, scope: "self" | "guild" }` appends one redacted note. `POST /api/handoff` `{ fromQuestId, to, task }` starts a child quest through the normal queue. Both refuse any caller that is not loopback.
 Testing: `GUILD_HALL_WEBHOOK_DRYRUN=1` appends webhook bodies to `data/webhook-dryrun.log` instead of sending them; `GUILD_HALL_DATA` points the server at another data folder.
