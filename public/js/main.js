@@ -293,6 +293,16 @@ function drawSummonCircle(c) {
   ctx.globalAlpha = 0.6; ellipse(ctx, c.px, c.py, 9, 3, P.mauve); ctx.globalAlpha = 1;
   for (let i = 0; i < 4; i++) { const a = T * 2.2 + i * 1.57, sx = Math.round(c.px + Math.cos(a) * 11), sy = Math.round(c.py - 2 + Math.sin(a) * 3.5 - ((T * 9 + i * 7) % 16)); rect(ctx, sx, sy, 1, 1, i % 2 ? P.pink : P.yellow); }
 }
+function doneCheckAlpha(id) {
+  const b = state.bots && state.bots[id];
+  if (!b || b.status !== 'Done') return 0;
+  const at = Date.parse(b.updated || '');
+  if (!Number.isFinite(at)) return 1;
+  const age = Date.now() - at;
+  if (age >= 5000) return 0;
+  if (age > 4200) return (5000 - age) / 800;
+  return 1;
+}
 function drawTagAndBubble(c) {
   const hatExtra = c.look.hat === 'wizard' ? 6 : 0;
   const nm = (c.tag || c.name).toUpperCase();
@@ -315,8 +325,13 @@ function drawTagAndBubble(c) {
     rect(ctx, bx + 1, by + 11, 3, 1, P.night); rect(ctx, bx + 2, by + 11, 1, 1, P.white); rect(ctx, bx + 2, by + 12, 1, 1, P.night);
     for (let i = 0; i < 3; i++) { const up = Math.floor(T * 6 + c.phase) % 3 === i ? 1 : 0; rect(ctx, bx - 1 + i * 4, by + 5 - up, 2, 2, P.navy); }
   } else if (st === 'Done') {
-    rect(ctx, bx - 1, by + 1, 11, 9, P.night); rect(ctx, bx, by + 2, 9, 7, P.green); rect(ctx, bx, by + 2, 9, 1, P.yellow);
-    rect(ctx, bx + 2, by + 5, 1, 1, P.white); rect(ctx, bx + 3, by + 6, 1, 1, P.white); rect(ctx, bx + 4, by + 5, 1, 1, P.white); rect(ctx, bx + 5, by + 4, 1, 1, P.white); rect(ctx, bx + 6, by + 3, 1, 1, P.white);
+    const fade = doneCheckAlpha(c.id);
+    if (fade > 0) {
+      ctx.globalAlpha = fade;
+      rect(ctx, bx - 1, by + 1, 11, 9, P.night); rect(ctx, bx, by + 2, 9, 7, P.green); rect(ctx, bx, by + 2, 9, 1, P.yellow);
+      rect(ctx, bx + 2, by + 5, 1, 1, P.white); rect(ctx, bx + 3, by + 6, 1, 1, P.white); rect(ctx, bx + 4, by + 5, 1, 1, P.white); rect(ctx, bx + 5, by + 4, 1, 1, P.white); rect(ctx, bx + 6, by + 3, 1, 1, P.white);
+      ctx.globalAlpha = 1;
+    }
   }
   if (st === 'Being summoned') {
     rect(ctx, bx - 4, by + 1, 17, 10, P.night); rect(ctx, bx - 3, by + 2, 15, 8, P.violet); rect(ctx, bx - 3, by + 2, 15, 1, P.mauve);

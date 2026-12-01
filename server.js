@@ -324,8 +324,9 @@ function writeState(s) {
   fs.renameSync(tmp, STATE_FILE);
 }
 function doneIdleDelay() {
+  // Long enough for the green check in the hall to flash, then the status clears with it.
   const n = Number(process.env.GUILD_HALL_DONE_IDLE_MS);
-  return Number.isFinite(n) && n >= 0 ? n : 60000;
+  return Number.isFinite(n) && n >= 0 ? n : 5000;
 }
 const doneIdleTimers = new Map();
 function clearDoneTimer(bot) {
