@@ -6,8 +6,8 @@ ctx.imageSmoothingEnabled = false;
 
 const BG = buildBackground();
 const PROPS = buildProps();
-const BOARD_SPOT = { x: 310, y: 78 };
-const TORCHES = [{ x: 54, y: 30 }, { x: 124, y: 30 }, { x: 240, y: 30 }, { x: 270, y: 30 }];
+const BOARD_SPOT = { x: 422, y: 112 };
+const TORCHES = [{ x: 70, y: 36 }, { x: 160, y: 36 }, { x: 250, y: 36 }, { x: 340, y: 36 }, { x: 490, y: 36 }];
 const STATUS_INFO = { Idle: { c: 'idle', t: 'Idle' }, Working: { c: 'working', t: 'Working' }, 'On Quest': { c: 'quest', t: 'On Quest' }, Done: { c: 'done', t: 'Done' }, Error: { c: 'error', t: 'Error' }, 'Being summoned': { c: 'summon', t: 'Being summoned' }, Question: { c: 'ask', t: 'Needs your answer' } };
 
 let state = { bots: {} };
@@ -118,9 +118,9 @@ function update(dt) {
   for (const c of chars) {
     if (T > c.blinkAt) { c.blinkUntil = T + 0.13; c.blinkAt = T + 2.5 + Math.random() * 3.5; }
     if (c.id === 'eva' || FROZEN) continue;
-    const LANE = 114, spot = { x: BOARD_SPOT.x + ((c.phase * 7) % 12) - 6, y: BOARD_SPOT.y };
+    const LANE = 148, spot = { x: BOARD_SPOT.x + ((c.phase * 7) % 12) - 6, y: BOARD_SPOT.y };
     if (c.mode === 'home' && T > c.nextWalk && !chars.some((o) => o !== c && o.mode !== 'home')) {
-      c.mode = 'toBoard'; c.path = [{ x: c.x, y: LANE }, { x: 300, y: LANE }, spot];
+      c.mode = 'toBoard'; c.path = [{ x: c.x, y: LANE }, { x: BOARD_SPOT.x, y: LANE }, spot];
     }
     if (c.mode === 'toBoard' || c.mode === 'toHome') {
       const tgt = c.path[0];
@@ -135,17 +135,17 @@ function update(dt) {
       } else { c.px += (dx / d) * sp; c.py += (dy / d) * sp; }
     } else if (c.mode === 'reading') {
       c.flip = false; c.wait -= dt;
-      if (c.wait <= 0) { c.mode = 'toHome'; c.path = [{ x: 300, y: LANE }, { x: c.x, y: LANE }, { x: c.x, y: c.y }]; }
+      if (c.wait <= 0) { c.mode = 'toHome'; c.path = [{ x: BOARD_SPOT.x, y: LANE }, { x: c.x, y: LANE }, { x: c.x, y: c.y }]; }
     }
   }
   // skillsmith hammer + sparks
   const swing = Math.floor(T * 1.6) % 2;
-  if (lastSwing === 1 && swing === 0 && byId.skillsmith.mode === 'home') for (let i = 0; i < 7; i++) particles.push({ k: 'spark', x: 56, y: 185, vx: (Math.random() - 0.6) * 40, vy: -20 - Math.random() * 30, life: 0.5 + Math.random() * 0.3 });
+  if (lastSwing === 1 && swing === 0 && byId.skillsmith.mode === 'home') for (let i = 0; i < 7; i++) particles.push({ k: 'spark', x: byId.skillsmith.x - 16, y: byId.skillsmith.y - 18, vx: (Math.random() - 0.6) * 40, vy: -20 - Math.random() * 30, life: 0.5 + Math.random() * 0.3 });
   lastSwing = swing;
-  if (Math.random() < dt * 3) particles.push({ k: 'bubble', x: 346 + Math.random() * 18, y: 186, vx: 0, vy: -8 - Math.random() * 6, life: 1 + Math.random() });
-  if (Math.random() < dt * 2.5) particles.push({ k: 'sparkle', x: 296 + Math.random() * 30, y: 132 + Math.random() * 24, vx: 0, vy: -4, life: 0.7 });
-  if (Math.random() < dt * 1.2) particles.push({ k: 'steam', x: 103, y: 138, vx: 2, vy: -6, life: 1.6 });
-  if (Math.random() < dt * 1.5) particles.push({ k: 'holy', x: 322 + Math.random() * 16, y: 92, vx: 0, vy: -6, life: 1.2 });
+  if (Math.random() < dt * 3) particles.push({ k: 'bubble', x: 468 + Math.random() * 18, y: 210, vx: 0, vy: -8 - Math.random() * 6, life: 1 + Math.random() });
+  if (Math.random() < dt * 2.5) particles.push({ k: 'sparkle', x: 340 + Math.random() * 30, y: 150 + Math.random() * 24, vx: 0, vy: -4, life: 0.7 });
+  if (Math.random() < dt * 1.2) particles.push({ k: 'steam', x: 40, y: 112, vx: 2, vy: -6, life: 1.6 });
+  if (Math.random() < dt * 1.5) particles.push({ k: 'holy', x: byId.sunny.x - 8 + Math.random() * 16, y: byId.sunny.y - 34, vx: 0, vy: -6, life: 1.2 });
   for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; if (p.k === 'spark') p.vy += 90 * dt; p.life -= dt; }
   for (let i = particles.length - 1; i >= 0; i--) if (particles[i].life <= 0) particles.splice(i, 1);
   for (const m of motes) { m.v += dt * 0.02 * m.s; m.u += Math.sin(T * 0.7 + m.v * 9) * dt * 0.01; if (m.v > 1) m.v -= 1; }
@@ -275,9 +275,9 @@ function drawParticles() {
 }
 function drawSunbeams() {
   ctx.fillStyle = 'rgba(254,231,97,0.10)';
-  for (const wx of [64, 354]) for (let y = 14; y < 150; y++) { const sh = Math.round((y - 14) * -0.45); const w = 18 + Math.round((y - 14) * 0.08); ctx.fillRect(wx + sh, y, w, 1); }
+  for (const wx of [35, 481]) for (let y = 20; y < 190; y++) { const sh = Math.round((y - 20) * -0.45); const w = 18 + Math.round((y - 20) * 0.08); ctx.fillRect(wx + sh, y, w, 1); }
   for (const m of motes) {
-    const wx = m.b ? 354 : 64, y = 20 + m.v * 120, x = wx + (y - 14) * -0.45 + m.u * 20;
+    const wx = m.b ? 481 : 35, y = 28 + m.v * 150, x = wx + (y - 20) * -0.45 + m.u * 20;
     ctx.globalAlpha = 0.5 + 0.5 * Math.sin(T * 2 + m.u * 9); rect(ctx, Math.round(x), Math.round(y), 1, 1, P.yellow); ctx.globalAlpha = 1;
   }
 }
@@ -349,7 +349,7 @@ function render() {
   drawTorches();
   drawBoardNotes();
   drawRuneCircle();
-  const cat = catFrames()[Math.sin(T * 1.5) > 0 ? 1 : 0]; blit(ctx, cat, 150, 167);
+  const cat = catFrames()[Math.sin(T * 1.5) > 0 ? 1 : 0]; blit(ctx, cat, 250, 236);
   const ents = [];
   for (const p of PROPS) ents.push({ y: p.sortY, draw: () => { blit(ctx, p.spr, p.x, p.y); drawPropFx(p); } });
   for (const c of chars) ents.push({ y: c.py, draw: () => {
