@@ -276,6 +276,26 @@ select { font: 15px var(--pix); color: var(--sand); background: var(--ink); bord
 /* ── quest status badges, toasts, mute ────────────────── */
 .qbadge { display: inline-flex; align-items: center; gap: 5px; font: 7px var(--pixel); padding: 4px 6px; color: var(--night); box-shadow: 0 0 0 2px var(--night); white-space: nowrap; letter-spacing: 0; }
 .qbadge.posted { background: var(--steel); }
+.qbadge.queued { background: var(--amber); }
+.qbadge.cancelled { background: var(--slate); color: var(--sand); }
+.pdot.queued { background: var(--amber); }
+.pdot.ask { background: var(--yellow); }
+.queue-strip { margin-bottom: 16px; background: rgba(62,39,49,.55); box-shadow: inset 0 0 0 3px var(--plum); padding: 12px; }
+.queue-strip h3 { font: 10px var(--pixel); color: var(--sand); margin: 2px 0 14px; display: flex; align-items: center; gap: 10px; }
+.qqueue { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.needs-pill { border: 0; cursor: pointer; font: inherit; }
+.needs-pill:hover { box-shadow: inset 0 0 0 2px var(--amber); }
+.need { padding: 14px; display: grid; gap: 8px; }
+.need .who { font: 13px var(--pix); color: var(--crimson); }
+.need .task { margin: 0; font: 15px/1.45 var(--pix); }
+.preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.preset { font: 13px var(--pix); color: var(--sand); background: var(--ink); border: 0; padding: 6px 8px; cursor: pointer; box-shadow: inset 0 0 0 2px var(--navy); }
+.preset:hover, .preset.on { color: var(--night); background: var(--amber); box-shadow: inset 0 0 0 2px var(--orange); }
+.sched-form, .sched { padding: 14px; display: grid; gap: 8px; }
+.sched-form h3, .sched h3 { font: 11px/1.5 var(--pixel); color: var(--yellow); margin: 0; }
+.sched p, .sched .meta { margin: 0; }
+.qhist { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.qhist li { font: 13px/1.4 var(--pix); color: var(--steel); }
 .qbadge.working { background: var(--cyan); }
 .qbadge.done { background: var(--green); }
 .qbadge.failed { background: var(--red); color: #fff; }

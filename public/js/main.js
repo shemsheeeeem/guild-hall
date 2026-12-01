@@ -67,7 +67,8 @@ function applyRecruits(list) {
 
 async function refresh() {
   try {
-    const [s, q, rc] = await Promise.all([fetch('/api/state').then((r) => r.json()), fetch('/api/quests?limit=300').then((r) => r.json()), fetch('/api/recruits').then((r) => r.json()).catch(() => null)]);
+    const [s, q, rc, sch] = await Promise.all([fetch('/api/state').then((r) => r.json()), fetch('/api/quests?limit=300').then((r) => r.json()), fetch('/api/recruits').then((r) => r.json()).catch(() => null), fetch('/api/schedules').then((r) => r.json()).catch(() => null)]);
+    if (sch && Array.isArray(sch.schedules)) window.scheduleList = sch.schedules;
     if (rc && Array.isArray(rc.recruits)) applyRecruits(rc.recruits);
     state = s;
     if (s && s.names) applyNames(s.names);

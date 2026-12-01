@@ -17,6 +17,7 @@
     <nav class="nav" id="nav">
       <a href="#/home" data-view="home"><i class="ico ico-home"></i>Home</a>
       <a href="#/quests" data-view="quests"><i class="ico ico-quests"></i>Quests<b id="questsBadge" class="badge" hidden>0</b></a>
+      <a href="#/needs" data-view="needs"><i class="ico ico-quests"></i>Needs you<b id="needsBadge" class="badge" hidden>0</b></a>
       <a href="#/inbox" data-view="inbox"><i class="ico ico-inbox"></i>Inbox<b id="inboxBadge" class="badge" hidden>0</b></a>
       <a href="#/automations" data-view="automations"><i class="ico ico-auto"></i>Automations</a>
       <a href="#/memory" data-view="memory"><i class="ico ico-memory"></i>Memory</a>
@@ -38,6 +39,7 @@
       <div class="pills">
         <span class="spill"><i class="pdot working"></i><b id="pillWorking">0</b><span class="lbl"> working</span></span>
         <span class="spill"><i class="pdot quest"></i><b id="pillToday">0</b><span class="lbl"> quests today</span><span class="lbl-short"> today</span></span>
+        <button id="needsPill" class="spill needs-pill" type="button" title="Questions waiting on you"><i class="pdot ask"></i><b id="pillNeeds">0</b><span class="lbl"> needs you</span></button>
         <button id="muteBtn" class="mute" type="button" aria-pressed="false" title="Mute quest chime" aria-label="Mute quest chime"><i></i></button>
       </div>
     </header>
@@ -55,11 +57,19 @@
         <label class="sel">Adventurer <select id="questFilter"><option value="">All adventurers</option></select></label>
         <span class="muted" id="questCount"></span>
       </div>
+      <div class="queue-strip">
+        <h3><i class="pdot queued"></i>Queued</h3>
+        <div class="cards" id="colQueue"></div>
+      </div>
       <div class="board">
         <div class="col"><h3><i class="pdot open"></i>Open</h3><div class="cards" id="colOpen"></div></div>
         <div class="col"><h3><i class="pdot quest"></i>On Quest</h3><div class="cards" id="colQuest"></div></div>
         <div class="col"><h3><i class="pdot done"></i>Done</h3><div class="cards" id="colDone"></div></div>
       </div>
+    </section>
+
+    <section class="view" id="view-needs" hidden>
+      <div class="stack" id="needsList"></div>
     </section>
 
     <section class="view" id="view-inbox" hidden>
@@ -144,6 +154,7 @@
 
 <script src="js/class-pool.js"></script>
 <script src="js/recruit-gen.js"></script>
+<script src="js/role-presets.js"></script>
 <script src="js/art.js"></script>
 <script src="js/roster.js"></script>
 <script src="js/attach.js"></script>

@@ -1,6 +1,6 @@
 // Guild Hall app shell: routing, views, composer. Shares globals with main.js (state, quests, byId, ...).
 'use strict';
-const VIEWS = { home: 'Guild Hall', quests: 'Quest Board', inbox: 'Inbox', automations: 'Automations', memory: 'Memory', adventurers: 'Adventurers' };
+const VIEWS = { home: 'Guild Hall', quests: 'Quest Board', needs: 'Needs you', inbox: 'Inbox', automations: 'Automations', memory: 'Memory', adventurers: 'Adventurers' };
 const el = (id) => document.getElementById(id);
 let view = 'home', target = 'eva', inboxSel = null, memSel = null, memFiles = null, autoData = null;
 const seen = new Set(JSON.parse(localStorage.getItem('gh-seen') || '[]'));
@@ -40,6 +40,7 @@ window.addEventListener('hashchange', go);
 function renderApp() {
   renderPills();
   if (view === 'quests') renderQuests();
+  else if (view === 'needs') renderNeeds();
   else if (view === 'inbox') renderInbox();
   else if (view === 'automations') renderAutomations();
   else if (view === 'memory') renderMemory();
@@ -66,6 +67,9 @@ function renderPills() {
   el('inboxBadge').hidden = !unread; el('inboxBadge').textContent = unread;
   const qUnread = quests.filter((q) => (q.status === 'Done' || q.status === 'Failed') && !seen.has(q.id)).length;
   const qb = el('questsBadge'); if (qb) { qb.hidden = !qUnread; qb.textContent = qUnread; }
+  const needs = quests.filter((q) => q.question && q.question.text && !q.question.answer).length;
+  const nb = el('needsBadge'); if (nb) { nb.hidden = !needs; nb.textContent = needs; }
+  const pn = el('pillNeeds'); if (pn) pn.textContent = needs;
 }
 
 // ── quests board ─────────────────────────────────────────────────────────────
@@ -84,7 +88,7 @@ function questionEl(q) {
   }
   box.innerHTML = `<div class="qask-h">Question from ${esc(who)}</div><p class="qask-q">${esc(question.text)}</p>
     ${opts ? `<div class="qask-opts">${opts}</div>` : ''}
-    <form class="qask-form"><input maxlength="500" placeholder="Or write an answer" aria-label="Your answer"><button class="btn tiny" type="submit">Answer</button></form>
+    <form class="qask-form"><input maxlength="500" placeholder="Or write an answer" aria-label="Your answer"><button class="btn tiny" type="submit">Answer</button><button type="button" class="btn ghost tiny qdismiss">Dismiss</button></form>
     <p class="qask-err" hidden></p>`;
   const send = async (answer) => {
     const errEl = box.querySelector('.qask-err');
@@ -108,6 +112,19 @@ function questionEl(q) {
     if (!answer) { const errEl = box.querySelector('.qask-err'); errEl.hidden = false; errEl.textContent = 'Write an answer first.'; return input.focus(); }
     send(answer);
   });
+  const dismiss = box.querySelector('.qdismiss');
+  if (dismiss) dismiss.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    dismiss.disabled = true;
+    try {
+      const r = await fetch('/api/quest/' + encodeURIComponent(q.id) + '/dismiss', { method: 'POST' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || 'Could not dismiss.');
+      await window.guildRefresh();
+    } catch (err) {
+      const errEl = box.querySelector('.qask-err'); errEl.hidden = false; errEl.textContent = err.message; dismiss.disabled = false;
+    }
+  });
   box.addEventListener('click', (e) => e.stopPropagation());
   box.addEventListener('keydown', (e) => e.stopPropagation());
   return box;
@@ -127,6 +144,15 @@ function questCard(q) {
   if (c) b.prepend(face(c));
   b.addEventListener('click', () => openQuest(q));
   wrap.append(b);
+  if (st === 'Queued') {
+    const bar = document.createElement('div');
+    bar.className = 'qqueue';
+    bar.innerHTML = `<span class="tag ask">Queued #${esc(q.queuePos || '')}</span><button type="button" class="btn ghost tiny qfront">To the front</button><button type="button" class="btn ghost tiny qcancel">Cancel</button>`;
+    bar.addEventListener('click', (e) => e.stopPropagation());
+    bar.querySelector('.qfront').onclick = async () => { await fetch('/api/quest/' + encodeURIComponent(q.id) + '/front', { method: 'POST' }); await window.guildRefresh(); };
+    bar.querySelector('.qcancel').onclick = async () => { await fetch('/api/quest/' + encodeURIComponent(q.id) + '/cancel', { method: 'POST' }); await window.guildRefresh(); };
+    wrap.append(bar);
+  }
   const ask = questionEl(q);
   if (ask) wrap.append(ask);
   return wrap;
@@ -138,14 +164,16 @@ function renderQuests() {
   if (f.options.length <= 1) for (const c of ROSTER) f.add(new Option(c.name, c.id));
   const list = quests.filter((q) => !f.value || q.bot === f.value);
   const cols = {
+    colQueue: list.filter((q) => q.status === 'Queued'),
     colOpen: list.filter((q) => q.status === 'Posted' || q.status === 'Open'),
     colQuest: list.filter((q) => q.status === 'Working' || q.status === 'On Quest'),
-    colDone: list.filter((q) => q.status === 'Done' || q.status === 'Failed' || q.status === 'Error'),
+    colDone: list.filter((q) => q.status === 'Done' || q.status === 'Failed' || q.status === 'Error' || q.status === 'Cancelled'),
   };
+  const emptyText = { colQueue: 'Nothing queued.', colOpen: 'Nothing waiting.', colQuest: 'No one is out on a quest.', colDone: 'No finished quests yet.' };
   for (const [id, items] of Object.entries(cols)) {
-    const box = el(id); box.innerHTML = '';
+    const box = el(id); if (!box) continue; box.innerHTML = '';
     const h = box.parentElement.querySelector('h3'); let n = h.querySelector('.n'); if (!n) { n = document.createElement('span'); n.className = 'n'; h.append(n); } n.textContent = items.length;
-    if (!items.length) box.innerHTML = `<div class="empty">${id === 'colOpen' ? 'Nothing waiting.' : id === 'colQuest' ? 'No one is out on a quest.' : 'No finished quests yet.'}</div>`;
+    if (!items.length) box.innerHTML = `<div class="empty">${emptyText[id]}</div>`;
     else items.forEach((q) => box.append(questCard(q)));
   }
   drafts.forEach((val, id) => {
@@ -155,6 +183,22 @@ function renderQuests() {
   el('questCount').textContent = `${list.length} quest${list.length === 1 ? '' : 's'}`;
 }
 el('questFilter').addEventListener('change', renderQuests);
+
+function renderNeeds() {
+  const box = el('needsList'); if (!box) return;
+  const list = quests.filter((q) => q.question && q.question.text && !q.question.answer);
+  box.innerHTML = '';
+  if (!list.length) { box.innerHTML = '<div class="empty">No questions waiting on you.</div>'; return; }
+  for (const q of list) {
+    const card = document.createElement('article');
+    card.className = 'need parchment';
+    card.innerHTML = `<div class="who">${esc(nameOf(q.bot))}</div><p class="task">${esc(q.task)}</p>`;
+    const ask = questionEl(q);
+    if (ask) card.append(ask);
+    box.append(card);
+  }
+}
+if (el('needsPill')) el('needsPill').addEventListener('click', () => { location.hash = '#/needs'; });
 
 async function openQuest(q) {
   const box = el('modalBox');
@@ -237,16 +281,102 @@ async function renderInbox() {
 }
 
 // ── automations ──────────────────────────────────────────────────────────────
+function shanghaiStamp(iso) {
+  if (!iso) return '—';
+  try { return new Date(iso).toLocaleString('en-GB', { timeZone: 'Asia/Shanghai', weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
+  catch (e) { return iso; }
+}
+const WEEKDAYS = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+function scheduleWhen(s) {
+  if (s.freq === 'interval') return `Every ${s.everyHours} hour${s.everyHours === 1 ? '' : 's'}`;
+  if (s.freq === 'weekly') return `${WEEKDAYS[s.weekday] || 'Weekly'} at ${s.time} Asia/Shanghai`;
+  return `Daily at ${s.time} Asia/Shanghai`;
+}
+function renderSchedList() {
+  const box = el('schedList'); if (!box) return;
+  const list = window.scheduleList || [];
+  if (!list.length) { box.innerHTML = '<div class="empty">No scheduled quests yet.</div>'; return; }
+  box.innerHTML = list.map((s) => `<article class="sched parchment" data-id="${esc(s.id)}">
+    <h3>${esc(nameOf(s.bot))} <span class="ok-tag ${s.enabled ? '' : 'bad'}">${s.enabled ? 'On' : 'Off'}</span></h3>
+    <p>${esc(s.task)}</p>
+    <div class="meta">${esc(scheduleWhen(s))}</div>
+    <div class="meta">Last run ${s.lastRunAt ? esc(shanghaiStamp(s.lastRunAt) + (s.lastStatus ? ' · ' + s.lastStatus : '')) : 'not yet'} · Next ${esc(shanghaiStamp(s.nextRunAt))}</div>
+    <div class="qqueue">
+      <button type="button" class="btn ghost tiny" data-act="toggle">${s.enabled ? 'Disable' : 'Enable'}</button>
+      <button type="button" class="btn ghost tiny" data-act="run">Run now</button>
+      <button type="button" class="btn ghost tiny" data-act="edit">Edit</button>
+      <button type="button" class="btn ghost tiny" data-act="delete">Delete</button>
+    </div>
+    ${(s.history || []).length ? `<ul class="qhist">${s.history.slice().reverse().map((h) => `<li>${esc(shanghaiStamp(h.at))} · ${esc(h.status || '')}${h.error ? ' · ' + esc(h.error) : ''}</li>`).join('')}</ul>` : ''}
+  </article>`).join('');
+}
 async function renderAutomations() {
   if (!autoData) autoData = await fetch('/api/automations').then((r) => r.json()).catch(() => ({ items: [], schedules: [] }));
+  if (autoData.schedules && !window.scheduleList) window.scheduleList = autoData.schedules;
   const box = el('autoList');
-  box.innerHTML = autoData.items.map((a) => `<div class="auto parchment"><h3>${esc(a.name)} <span class="tag ${({ Gemini: 'gemini', Claude: 'claude', Cursor: 'cursor' }[a.engine] || 'grokbot')}">${esc(a.engine)}</span><span class="ok-tag ${/missing|not signed/i.test(a.status) ? 'bad' : ''}">${esc(a.status)}</span></h3>
-    <div class="meta">${esc(a.kind)}</div><p>${esc(a.description)}</p><div class="fields">${a.fields.map((f) => `<code>${esc(f)}</code>`).join('')}</div></div>`).join('')
-    + `<div class="section-title">Schedules</div><div class="empty">No scheduled quests yet. Recurring quests (like a Monday research sweep) will live here.</div>`;
   const grok = autoData.items.find((a) => a.engine === 'Grok Bot'), gem = autoData.items.find((a) => a.engine === 'Gemini'), cla = autoData.items.find((a) => a.engine === 'Claude');
   if (grok) el('dotGrok').className = 'dot ' + (/missing/i.test(grok.status) ? 'bad' : 'ok');
   if (gem) el('dotGemini').className = 'dot ' + (/missing/i.test(gem.status) ? 'bad' : 'ok');
   if (cla && el('dotClaude')) el('dotClaude').className = 'dot ' + (/missing|not signed/i.test(cla.status) ? 'bad' : 'ok');
+  if (!el('schedForm')) {
+    const days = WEEKDAYS.slice(1).map((name, i) => `<option value="${i + 1}">${name}</option>`).join('');
+    const adv = ROSTER.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+    box.innerHTML = autoData.items.map((a) => `<div class="auto parchment"><h3>${esc(a.name)} <span class="tag ${({ Gemini: 'gemini', Claude: 'claude', Cursor: 'cursor' }[a.engine] || 'grokbot')}">${esc(a.engine)}</span><span class="ok-tag ${/missing|not signed/i.test(a.status) ? 'bad' : ''}">${esc(a.status)}</span></h3>
+      <div class="meta">${esc(a.kind)}</div><p>${esc(a.description)}</p><div class="fields">${a.fields.map((f) => `<code>${esc(f)}</code>`).join('')}</div></div>`).join('')
+      + `<div class="section-title">Schedules</div>
+      <form id="schedForm" class="sched-form parchment" autocomplete="off">
+        <h3 id="schedFormTitle">New schedule</h3>
+        <label class="field">Adventurer<select id="schBot">${adv}</select></label>
+        <label class="field">Quest<textarea id="schTask" maxlength="2000" rows="3" placeholder="What should they do each time?" required></textarea></label>
+        <label class="field">Frequency<select id="schFreq"><option value="daily">Daily at a time</option><option value="weekly">Weekly on a day and time</option><option value="interval">Every N hours</option></select></label>
+        <label class="field" id="schTimeWrap">Time (Asia/Shanghai)<input id="schTime" type="time" value="09:00" required></label>
+        <label class="field" id="schDayWrap" hidden>Day<select id="schDay">${days}</select></label>
+        <label class="field" id="schHoursWrap" hidden>Every N hours (at least 1)<input id="schHours" type="number" min="1" max="720" step="1" value="24"></label>
+        <p class="msg err" id="schMsg"></p>
+        <div class="row"><button class="btn" type="submit" id="schSave">Save schedule</button><button class="btn ghost" type="button" id="schCancel" hidden>Cancel edit</button></div>
+      </form>
+      <div id="schedList"></div>`;
+    const freq = el('schFreq');
+    const syncFreq = () => {
+      const v = freq.value;
+      el('schTimeWrap').hidden = v === 'interval';
+      el('schDayWrap').hidden = v !== 'weekly';
+      el('schHoursWrap').hidden = v !== 'interval';
+    };
+    freq.addEventListener('change', syncFreq); syncFreq();
+    el('schCancel').onclick = () => { editingSchedule = null; el('schedFormTitle').textContent = 'New schedule'; el('schCancel').hidden = true; el('schMsg').textContent = ''; };
+    el('schedForm').addEventListener('submit', saveSchedule);
+    el('schedList').addEventListener('click', onSchedClick);
+  }
+  renderSchedList();
+}
+let editingSchedule = null;
+async function saveSchedule(e) {
+  e.preventDefault();
+  const msg = el('schMsg'); msg.textContent = '';
+  const body = { bot: el('schBot').value, task: el('schTask').value.trim(), freq: el('schFreq').value, time: el('schTime').value, weekday: Number(el('schDay').value), everyHours: Number(el('schHours').value), enabled: true };
+  const path = editingSchedule ? '/api/schedules/' + encodeURIComponent(editingSchedule) : '/api/schedules';
+  const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.ok) { msg.textContent = j.error || 'Could not save the schedule.'; return; }
+  editingSchedule = null; el('schedFormTitle').textContent = 'New schedule'; el('schCancel').hidden = true; el('schTask').value = '';
+  await window.guildRefresh();
+}
+async function onSchedClick(e) {
+  const btn = e.target.closest('button[data-act]'); if (!btn) return;
+  const id = btn.closest('.sched').dataset.id;
+  const s = (window.scheduleList || []).find((x) => x.id === id); if (!s) return;
+  const act = btn.dataset.act;
+  if (act === 'delete') { await fetch('/api/schedules/' + encodeURIComponent(id), { method: 'DELETE' }); }
+  else if (act === 'toggle') { await fetch('/api/schedules/' + encodeURIComponent(id), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: !s.enabled }) }); }
+  else if (act === 'run') { await fetch('/api/schedules/' + encodeURIComponent(id) + '/run', { method: 'POST' }); }
+  else if (act === 'edit') {
+    editingSchedule = id; el('schedFormTitle').textContent = 'Edit schedule'; el('schCancel').hidden = false;
+    el('schBot').value = s.bot; el('schTask').value = s.task; el('schFreq').value = s.freq; el('schFreq').dispatchEvent(new Event('change'));
+    if (s.time) el('schTime').value = s.time; if (s.weekday) el('schDay').value = String(s.weekday); if (s.everyHours) el('schHours').value = String(s.everyHours);
+    el('schedForm').scrollIntoView({ block: 'nearest' }); return;
+  }
+  await window.guildRefresh();
 }
 
 // ── memory ───────────────────────────────────────────────────────────────────
@@ -342,6 +472,7 @@ async function openRecruitModal() {
   box.innerHTML = `<button class="close" type="button" aria-label="Close">×</button><h2>Recruit an adventurer</h2>
     <div id="rcFormWrap">
       <p class="muted rc-help">Name them, choose an engine, and say what they are for. The guild seal pulls their class — ${pool.length} paths, each equally likely.</p>
+      <div class="preset-row" id="rcPresets">${(window.RolePresets || []).map((p) => `<button type="button" class="preset" data-preset="${esc(p.id)}">${esc(p.name)}</button>`).join('')}</div>
       <form id="rcForm" autocomplete="off" novalidate>
         <div class="rc-top"><div class="rc-frame"><canvas id="rcFace" width="24" height="30"></canvas></div>
           <div class="rc-fields">
@@ -379,6 +510,13 @@ async function openRecruitModal() {
   const squash = (s) => String(s || '').trim().replace(/\s+/g, ' ');
   const preview = () => { drawSealedFace(el('rcFace')); el('rcNote').textContent = ENGINE_HELP[eng.value] || ''; };
   [name, roleEl, dutyEl].forEach((i) => i.addEventListener('input', () => { msg.textContent = ''; }));
+  const presets = el('rcPresets');
+  if (presets) presets.addEventListener('click', (e) => {
+    const b = e.target.closest('.preset'); if (!b || !window.RolePresets) return;
+    const p = RolePresets.find((x) => x.id === b.dataset.preset); if (!p) return;
+    roleEl.value = p.role; dutyEl.value = p.duty; msg.textContent = '';
+    presets.querySelectorAll('.preset').forEach((x) => x.classList.toggle('on', x === b));
+  });
   eng.addEventListener('change', preview);
   preview(); setTimeout(() => { if (seal === s && el('rcName')) name.focus(); }, 30);
 
@@ -628,7 +766,8 @@ el('composer').addEventListener('submit', async (e) => {
     const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || 'Failed');
     state = j.state; quests.unshift(j.quest); input.value = ''; input.style.height = 'auto';
     if (composerAttach) composerAttach.clear();
-    if (j.delivered === false) toast(j.error || 'Not delivered.', true);
+    if (j.queued) toast(`Queued for ${nameOf(target)}. They will start it when they are free.`);
+    else if (j.delivered === false) toast(j.error || 'Not delivered.', true);
     else toast(j.engine === 'gemini' ? 'Gemini is reading the stars…' : j.engine === 'claude' ? 'Claude is opening the archives…' : `Quest sent to ${nameOf(target)}!`);
     const c = byId[target]; for (let i = 0; i < 14; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 0.9 });
     renderApp();

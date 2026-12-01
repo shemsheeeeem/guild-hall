@@ -7,6 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const os = require('os');
 const { spawn, spawnSync } = require('child_process');
+const Sched = require('./lib/schedule');
 
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -20,6 +21,7 @@ const PENDING_LOG = path.join(DATA, 'pending-webhooks.log');
 const RECRUITS_FILE = path.join(DATA, 'recruits.json');
 const NAMES_FILE = path.join(DATA, 'names.json');
 const DRYRUN_LOG = path.join(DATA, 'webhook-dryrun.log');
+const SCHEDULES_FILE = path.join(DATA, 'schedules.json');
 const UPLOADS = path.join(DATA, 'quest-uploads');
 
 // Grok Bot webhook. The sender key is read from the environment at start-up only;
@@ -73,7 +75,7 @@ function builtinEngine(b) { return b === 'gemini' ? 'gemini' : b === 'claude' ? 
 const ENGINE = Object.fromEntries(BOTS.map((b) => [b, builtinEngine(b)]));
 const BUILTIN_BOTS = BOTS.slice();
 const STATUSES = ['Idle', 'Working', 'On Quest', 'Done', 'Error', 'Being summoned', 'Question'];
-const QUEST_STATUSES = ['Posted', 'Working', 'Done', 'Failed'];
+const QUEST_STATUSES = ['Posted', 'Working', 'Done', 'Failed', 'Queued', 'Cancelled'];
 const LEGACY_QUEST_STATUS = { Open: 'Posted', 'On Quest': 'Working', Error: 'Failed' };
 function normalizeQuestStatus(s) {
   if (QUEST_STATUSES.includes(s)) return s;
@@ -659,6 +661,7 @@ function finishLocalQuest(q, r, engineLabel) {
     setBot(q.bot, { status: 'Error', task: q.task });
     console.error(`${engineLabel} quest ${q.id} failed: ${r.error}`);
   }
+  pumpQueue(q.bot).catch((e) => console.error('queue', e.message));
 }
 async function runGeminiQuest(q) {
   const rec = recruitById(q.bot);
@@ -673,37 +676,34 @@ async function runClaudeQuest(q) {
   finishLocalQuest(q, r, 'Claude');
 }
 
-async function handleQuest(req, res) {
-  let payload;
-  try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
-  const bot = String(payload.bot || '').toLowerCase();
-  const resolved = resolveAttachments(payload.attachments);
-  if (resolved.error) return send(res, 400, { ok: false, error: resolved.error });
-  const attachments = resolved.list;
-  let task = String(payload.task || '').trim();
-  if (!task && attachments.length) task = attachments.length === 1 ? 'Please look at the attached picture.' : 'Please look at the attached pictures.';
-  if (!BOTS.includes(bot)) return send(res, 400, { ok: false, error: 'Unknown bot' });
-  if (!task || task.length > 2000) return send(res, 400, { ok: false, error: 'Task must be 1–2000 characters' });
+function botStatus(bot) {
+  try { const s = readState(); return (s.bots[bot] && s.bots[bot].status) || 'Idle'; } catch { return 'Idle'; }
+}
+function botIsBusy(bot) {
+  const st = botStatus(bot);
+  return st === 'Working' || st === 'Question' || st === 'On Quest';
+}
+function queuedFor(bot) {
+  return allQuests().filter((q) => q.bot === bot && normalizeQuestStatus(q.status) === 'Queued')
+    .sort((a, b) => (a.queuePos | 0) - (b.queuePos | 0) || String(a.ts).localeCompare(String(b.ts)));
+}
+const pumping = new Set();
+async function dispatchQuest(quest) {
+  const bot = quest.bot;
+  const task = quest.task;
   const rec = recruitById(bot);
-  if (rec && rec.status === 'summoning') return send(res, 409, { ok: false, error: `${rec.name} is still being summoned. Try again once they arrive.` });
-  if (rec && rec.status === 'failed') return send(res, 409, { ok: false, error: `${rec.name}'s summoning failed. Dismiss them and recruit again.` });
-
-  const quest = { id: newId(), bot, task, ts: new Date().toISOString(), engine: ENGINE[bot], status: 'Working' };
-  if (attachments.length) quest.attachments = attachments.map((a) => ({ id: a.id, filename: a.filename, mime: a.mime }));
-  if (rec && rec.engine === 'cursor') quest.routeAs = 'cursor'; // the Cursor routine reports back as bot "cursor"
-  fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
-
+  if (normalizeQuestStatus(quest.status) === 'Queued') appendUpdate(quest.id, { status: 'Working', startedAt: new Date().toISOString() });
+  const live = { ...quest, status: 'Working' };
+  const resolved = resolveAttachments((live.attachments || []).map((a) => a.id || a));
+  const attachments = (resolved.list && resolved.list.length) ? resolved.list : (live.attachments || []);
   if (ENGINE[bot] === 'gemini' || ENGINE[bot] === 'claude') {
-    // Runs locally (Gemini API or Claude Code CLI) — never sent to the Grok Bot webhook.
     const state = setBot(bot, { status: 'Working', task });
     const runner = ENGINE[bot] === 'claude' ? runClaudeQuest : runGeminiQuest;
-    runner(quest).catch((e) => console.error(`${ENGINE[bot]} quest crashed:`, e.message));
-    return send(res, 201, { ok: true, delivered: true, engine: ENGINE[bot], quest, state });
+    runner(live).catch((e) => console.error(`${ENGINE[bot]} quest crashed:`, e.message));
+    return { code: 201, body: { ok: true, delivered: true, engine: ENGINE[bot], quest: live, state } };
   }
-
   const state = setBot(bot, { status: 'On Quest', task });
-  // Forward the quest to Grok Bot (webhook routine "Guild Hall Quests").
-  const body = { action: 'quest', bot, task, ts: quest.ts };
+  const body = { action: 'quest', bot, task, ts: live.ts };
   if (attachments.length) body.attachments = attachments;
   if (rec) {
     body.adventurer = { id: rec.id, name: rec.name, class: rec.cls, title: rec.title, engine: rec.engine === 'grokbot' ? 'grok-bot' : rec.engine };
@@ -715,9 +715,48 @@ async function handleQuest(req, res) {
   if (!hook.ok) {
     appendUpdate(quest.id, { status: 'Posted', error: hook.error });
     fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: hook.error, failedAt: new Date().toISOString() }) + '\n');
-    return send(res, 202, { ok: true, delivered: false, error: `Logged, but not delivered to Grok Bot: ${hook.error}. Saved to retry later.`, quest: { ...quest, status: 'Posted' }, state });
+    return { code: 202, body: { ok: true, delivered: false, error: `Logged, but not delivered to Grok Bot: ${hook.error}. Saved to retry later.`, quest: { ...live, status: 'Posted' }, state } };
   }
-  return send(res, 201, { ok: true, delivered: true, engine: 'grokbot', quest, state });
+  return { code: 201, body: { ok: true, delivered: true, engine: 'grokbot', quest: live, state } };
+}
+async function pumpQueue(bot) {
+  if (!bot || pumping.has(bot)) return;
+  pumping.add(bot);
+  try {
+    if (botIsBusy(bot)) return;
+    const next = queuedFor(bot)[0];
+    if (next) await dispatchQuest(next);
+  } finally { pumping.delete(bot); }
+}
+async function createQuest({ bot, task, attachments, scheduleId }) {
+  const rec = recruitById(bot);
+  if (rec && rec.status === 'summoning') return { code: 409, body: { ok: false, error: `${rec.name} is still being summoned. Try again once they arrive.` } };
+  if (rec && rec.status === 'failed') return { code: 409, body: { ok: false, error: `${rec.name}'s summoning failed. Dismiss them and recruit again.` } };
+  const quest = { id: newId(), bot, task, ts: new Date().toISOString(), engine: ENGINE[bot], status: 'Working' };
+  if (attachments && attachments.length) quest.attachments = attachments.map((a) => ({ id: a.id, filename: a.filename, mime: a.mime }));
+  if (rec && rec.engine === 'cursor') quest.routeAs = 'cursor';
+  if (scheduleId) quest.scheduleId = scheduleId;
+  if (botIsBusy(bot)) {
+    quest.status = 'Queued';
+    quest.queuePos = queuedFor(bot).reduce((m, q) => Math.max(m, q.queuePos | 0), 0) + 1;
+    fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
+    return { code: 201, body: { ok: true, queued: true, delivered: false, quest, state: readState() } };
+  }
+  fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
+  return dispatchQuest(quest);
+}
+async function handleQuest(req, res) {
+  let payload;
+  try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+  const bot = String(payload.bot || '').toLowerCase();
+  const resolved = resolveAttachments(payload.attachments);
+  if (resolved.error) return send(res, 400, { ok: false, error: resolved.error });
+  let task = String(payload.task || '').trim();
+  if (!task && resolved.list.length) task = resolved.list.length === 1 ? 'Please look at the attached picture.' : 'Please look at the attached pictures.';
+  if (!BOTS.includes(bot)) return send(res, 400, { ok: false, error: 'Unknown bot' });
+  if (!task || task.length > 2000) return send(res, 400, { ok: false, error: 'Task must be 1–2000 characters' });
+  const made = await createQuest({ bot, task, attachments: resolved.list });
+  return send(res, made.code, made.body);
 }
 
 // Bots report progress back: {bot, status, task?, questId?, questStatus?, result?}
@@ -791,7 +830,11 @@ async function handleStatus(req, res) {
       if (q.bot !== bot) setBot(q.bot, { status, task: q.task }); // mirror onto the recruit that asked
     }
   }
-  return send(res, 200, { ok: true, state, quest: updated, recruit: rec ? publicRecruit(rec) : undefined });
+  if (status === 'Done' || status === 'Error' || status === 'Idle' || status === 'Failed') {
+    await pumpQueue(bot);
+    if (q && q.bot && q.bot !== bot) await pumpQueue(q.bot);
+  }
+  return send(res, 200, { ok: true, state: readState(), quest: updated, recruit: rec ? publicRecruit(rec) : undefined });
 }
 async function handleQuestAnswer(req, res, id) {
   let payload;
@@ -815,6 +858,41 @@ async function handleQuestAnswer(req, res, id) {
   const state = setBot(q.bot, { status: 'Working', task: q.task || '' });
   return send(res, 200, { ok: true, notified: !!hook.ok, answerNotifyError: question.answerNotifyError, quest: { ...q, status: 'Working', question }, state });
 }
+async function handleQuestDismiss(res, id) {
+  const q = allQuests().find((x) => x.id === id);
+  if (!q) return send(res, 404, { ok: false, error: 'No such quest.' });
+  if (!q.question || !q.question.text || q.question.answer) return send(res, 409, { ok: false, error: 'This quest has no open question.' });
+  const answer = '(dismissed by Matthew: no answer)';
+  const question = { text: q.question.text, options: q.question.options || [], askedAt: q.question.askedAt, answer, answeredAt: new Date().toISOString(), dismissed: true };
+  const rec = recruitById(q.bot);
+  const body = { action: 'answer', questId: q.id, bot: q.bot, question: question.text, answer, dismissed: true, task: q.task };
+  if (rec && rec.agentId) body.agentId = rec.agentId;
+  let hook = { ok: true };
+  try { hook = await postWebhook(body); } catch (e) { hook = { ok: false, error: 'webhook request failed' }; }
+  if (!hook.ok) {
+    question.answerNotifyError = String(hook.error || 'webhook request failed').slice(0, 300);
+    fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: question.answerNotifyError, failedAt: new Date().toISOString() }) + '\n');
+  }
+  appendUpdate(q.id, { status: 'Working', question });
+  const state = setBot(q.bot, { status: 'Working', task: q.task || '' });
+  return send(res, 200, { ok: true, notified: !!hook.ok, dismissed: true, answerNotifyError: question.answerNotifyError, quest: { ...q, status: 'Working', question }, state });
+}
+function handleQuestCancel(res, id) {
+  const q = allQuests().find((x) => x.id === id);
+  if (!q) return send(res, 404, { ok: false, error: 'No such quest.' });
+  if (normalizeQuestStatus(q.status) !== 'Queued') return send(res, 409, { ok: false, error: 'Only a queued quest can be cancelled.' });
+  appendUpdate(q.id, { status: 'Cancelled', cancelledAt: new Date().toISOString() });
+  return send(res, 200, { ok: true, quest: { ...q, status: 'Cancelled' } });
+}
+function handleQuestFront(res, id) {
+  const q = allQuests().find((x) => x.id === id);
+  if (!q) return send(res, 404, { ok: false, error: 'No such quest.' });
+  if (normalizeQuestStatus(q.status) !== 'Queued') return send(res, 409, { ok: false, error: 'Only a queued quest can move to the front.' });
+  const mates = queuedFor(q.bot).filter((x) => x.id !== q.id);
+  appendUpdate(q.id, { queuePos: 1 });
+  mates.forEach((m, i) => appendUpdate(m.id, { queuePos: i + 2 }));
+  return send(res, 200, { ok: true, quest: { ...q, queuePos: 1 } });
+}
 
 function engineAvailability() {
   const hook = WEBHOOK_DRYRUN || !!(WEBHOOK_URL && WEBHOOK_KEY);
@@ -833,6 +911,99 @@ function listMemory() {
     return { name: f, updated: st.mtime.toISOString(), content: fs.readFileSync(p, 'utf8').slice(0, 100000) };
   });
 }
+let schedules = [];
+function loadSchedules() {
+  try {
+    const j = JSON.parse(fs.readFileSync(SCHEDULES_FILE, 'utf8'));
+    schedules = Array.isArray(j.schedules) ? j.schedules : [];
+  } catch { schedules = []; }
+}
+function saveSchedules() {
+  const tmp = SCHEDULES_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ schedules }, null, 2));
+  fs.renameSync(tmp, SCHEDULES_FILE);
+}
+function publicSchedule(s) {
+  const history = (s.history || []).slice(-10).map((h) => {
+    const q = h.questId && allQuests().find((x) => x.id === h.questId);
+    return q ? { ...h, status: q.status } : h;
+  });
+  const last = history[history.length - 1];
+  return { ...s, history, lastStatus: last ? last.status : (s.lastStatus || '') };
+}
+function validateSchedule(payload, existing) {
+  const bot = String(payload.bot || (existing && existing.bot) || '').toLowerCase();
+  const task = payload.task != null ? String(payload.task).trim() : (existing && existing.task) || '';
+  const freq = payload.freq || (existing && existing.freq);
+  if (!BOTS.includes(bot)) return { error: 'Pick an adventurer.' };
+  if (!task || task.length > 2000) return { error: 'Quest text must be 1–2000 characters.' };
+  if (!['daily', 'weekly', 'interval'].includes(freq)) return { error: 'Frequency must be daily, weekly, or every N hours.' };
+  const out = { bot, task, freq, enabled: payload.enabled != null ? !!payload.enabled : (existing ? existing.enabled !== false : true) };
+  if (freq === 'interval') {
+    const n = Number(payload.everyHours != null ? payload.everyHours : existing && existing.everyHours);
+    if (!Number.isInteger(n) || n < 1 || n > 720) return { error: 'Every N hours needs a whole number from 1 to 720.' };
+    out.everyHours = n;
+  } else {
+    const time = payload.time != null ? payload.time : existing && existing.time;
+    if (!Sched.parseTime(time)) return { error: 'Time must be HH:MM in Asia/Shanghai.' };
+    out.time = time;
+    if (freq === 'weekly') {
+      const weekday = Number(payload.weekday != null ? payload.weekday : existing && existing.weekday);
+      if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) return { error: 'Pick a day, Monday (1) through Sunday (7).' };
+      out.weekday = weekday;
+    }
+  }
+  return { value: out };
+}
+function handleScheduleCreate(payload) {
+  if (schedules.length >= 20) return { code: 400, body: { ok: false, error: 'The hall keeps at most 20 schedules.' } };
+  const parsed = validateSchedule(payload || {});
+  if (parsed.error) return { code: 400, body: { ok: false, error: parsed.error } };
+  const now = new Date();
+  const s = { id: newId(), ...parsed.value, createdAt: now.toISOString(), history: [], lastRunAt: null, lastStatus: '' };
+  const next = Sched.nextSlotAfter(s, now);
+  if (!next) return { code: 400, body: { ok: false, error: 'Could not work out the next run.' } };
+  s.nextRunAt = next.toISOString();
+  schedules.push(s); saveSchedules();
+  return { code: 201, body: { ok: true, schedule: publicSchedule(s) } };
+}
+function handleScheduleEdit(id, payload) {
+  const s = schedules.find((x) => x.id === id);
+  if (!s) return { code: 404, body: { ok: false, error: 'No such schedule.' } };
+  const parsed = validateSchedule({ ...s, ...payload, bot: payload.bot || s.bot, task: payload.task != null ? payload.task : s.task, freq: payload.freq || s.freq }, s);
+  if (parsed.error) return { code: 400, body: { ok: false, error: parsed.error } };
+  Object.assign(s, parsed.value, { updatedAt: new Date().toISOString() });
+  if (payload.freq || payload.time || payload.weekday != null || payload.everyHours != null) {
+    const next = Sched.nextSlotAfter(s, new Date());
+    if (next) s.nextRunAt = next.toISOString();
+  }
+  saveSchedules();
+  return { code: 200, body: { ok: true, schedule: publicSchedule(s) } };
+}
+function sameScheduleQueued(id) {
+  return allQuests().some((q) => q.scheduleId === id && normalizeQuestStatus(q.status) === 'Queued');
+}
+async function fireSchedule(s, reason) {
+  if (sameScheduleQueued(s.id)) return { ok: false, skipped: true, error: 'That scheduled quest is already queued.' };
+  const made = await createQuest({ bot: s.bot, task: s.task, attachments: [], scheduleId: s.id });
+  const quest = made.body && made.body.quest;
+  const entry = { at: new Date().toISOString(), questId: quest && quest.id, status: quest ? quest.status : 'Failed', error: made.body && made.body.error, reason: reason || 'schedule' };
+  s.history = (s.history || []).concat(entry).slice(-10);
+  s.lastRunAt = entry.at;
+  s.lastStatus = entry.status;
+  return { ok: !!made.body.ok, made, entry };
+}
+async function runDueSchedules(now = new Date()) {
+  let changed = false;
+  for (const s of schedules) {
+    if (!s.enabled || !s.nextRunAt || new Date(s.nextRunAt).getTime() > now.getTime()) continue;
+    if (!sameScheduleQueued(s.id)) await fireSchedule(s, 'due');
+    const next = Sched.nextSlotAfter(s, now);
+    s.nextRunAt = (next || new Date(now.getTime() + 3600000)).toISOString();
+    changed = true;
+  }
+  if (changed) saveSchedules();
+}
 function automations() {
   return {
     items: [
@@ -846,9 +1017,10 @@ function automations() {
         description: 'Quests for Claude never touch the webhook. This server runs Claude Code on this computer (your Pro subscription), waits up to 5 minutes, saves the answer to the Inbox and marks the quest Done. Weekly limits apply.',
         fields: ['cli: Claude Code', 'tools: Read only when pictures are attached, otherwise none', 'workspace: throwaway folder'] },
     ],
-    schedules: [],
+    schedules: schedules.map(publicSchedule),
   };
 }
+loadSchedules();
 
 function serveStatic(req, res, pathname) {
   if (pathname === '/') pathname = '/index.html';
@@ -872,6 +1044,30 @@ const server = http.createServer(async (req, res) => {
     if (m && req.method === 'GET') { const t = readResult(m[1]); return t == null ? send(res, 404, { ok: false, error: 'No result' }) : send(res, 200, { id: m[1], markdown: t }); }
     if (url.pathname === '/api/memory' && req.method === 'GET') return send(res, 200, { files: listMemory() });
     if (url.pathname === '/api/automations' && req.method === 'GET') return send(res, 200, automations());
+    if (url.pathname === '/api/schedules' && req.method === 'GET') return send(res, 200, { schedules: schedules.map(publicSchedule) });
+    if (url.pathname === '/api/schedules' && req.method === 'POST') {
+      let payload; try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const made = handleScheduleCreate(payload); return send(res, made.code, made.body);
+    }
+    const sch = url.pathname.match(/^\/api\/schedules\/([a-z0-9-]+)(\/run)?$/i);
+    if (sch && req.method === 'DELETE' && !sch[2]) {
+      const i = schedules.findIndex((x) => x.id === sch[1]);
+      if (i < 0) return send(res, 404, { ok: false, error: 'No such schedule.' });
+      schedules.splice(i, 1); saveSchedules();
+      return send(res, 200, { ok: true });
+    }
+    if (sch && req.method === 'POST' && sch[2]) {
+      const s = schedules.find((x) => x.id === sch[1]);
+      if (!s) return send(res, 404, { ok: false, error: 'No such schedule.' });
+      const fired = await fireSchedule(s, 'now');
+      saveSchedules();
+      if (fired.skipped) return send(res, 409, { ok: false, error: fired.error, schedule: publicSchedule(s) });
+      return send(res, fired.made.code, { ...fired.made.body, schedule: publicSchedule(s) });
+    }
+    if (sch && req.method === 'POST' && !sch[2]) {
+      let payload; try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const edited = handleScheduleEdit(sch[1], payload); return send(res, edited.code, edited.body);
+    }
     if (url.pathname === '/api/recruits' && req.method === 'GET') return send(res, 200, { recruits: recruits.map(publicRecruit), engines: engineAvailability(), classes: RecruitGen.CLASSES });
     if (url.pathname === '/api/recruit' && req.method === 'POST') return await handleRecruit(req, res);
     const dm = url.pathname.match(/^\/api\/recruit\/([a-z0-9-]+)$/i);
@@ -881,8 +1077,11 @@ const server = http.createServer(async (req, res) => {
     const up = url.pathname.match(/^\/api\/quest-uploads\/([a-f0-9]{24})$/i);
     if (up && req.method === 'GET') return handleGetUpload(req, res, up[1].toLowerCase());
     if (url.pathname === '/api/quest' && req.method === 'POST') return await handleQuest(req, res);
-    const ans = url.pathname.match(/^\/api\/quest\/([a-z0-9-]+)\/answer$/i);
-    if (ans && req.method === 'POST') return await handleQuestAnswer(req, res, ans[1]);
+    const ans = url.pathname.match(/^\/api\/quest\/([a-z0-9-]+)\/(answer|dismiss|cancel|front)$/i);
+    if (ans && req.method === 'POST' && ans[2].toLowerCase() === 'answer') return await handleQuestAnswer(req, res, ans[1]);
+    if (ans && req.method === 'POST' && ans[2].toLowerCase() === 'dismiss') return await handleQuestDismiss(res, ans[1]);
+    if (ans && req.method === 'POST' && ans[2].toLowerCase() === 'cancel') return handleQuestCancel(res, ans[1]);
+    if (ans && req.method === 'POST' && ans[2].toLowerCase() === 'front') return handleQuestFront(res, ans[1]);
     if (url.pathname === '/api/status' && req.method === 'POST') return await handleStatus(req, res);
     if (req.method === 'GET' || req.method === 'HEAD') return serveStatic(req, res, url.pathname);
     send(res, 405, { ok: false, error: 'Method not allowed' });
@@ -918,6 +1117,9 @@ function backfillQuestStatusFromBots() {
   }
 }
 backfillQuestStatusFromBots();
+async function pumpAll() { for (const bot of BOTS.slice()) await pumpQueue(bot); }
+pumpAll().catch((e) => console.error('queue', e.message));
+setInterval(() => { runDueSchedules().catch((e) => console.error('schedules', e.message)); }, 30000);
 
 function listenHosts() {
   // An explicit HOST (e.g. 127.0.0.1 in tests) binds only that address.
