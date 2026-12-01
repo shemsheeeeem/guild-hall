@@ -184,7 +184,8 @@ describe('hall stage 2', { concurrency: 1 }, () => {
     const usage = await req('GET', '/api/usage');
     assert.ok(usage.json.engines.claude.quests >= 1);
     assert.match(usage.json.engines.claude.limitMessage, /weekly limit/i);
-    assert.match(usage.json.engines.claude.resetAt, /^2026-12-07/);
+    const resetDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(usage.json.engines.claude.resetAt));
+    assert.equal(resetDay, '2026-12-07');
     assert.equal(JSON.stringify(usage.json).includes('sk-'), false);
   });
 });

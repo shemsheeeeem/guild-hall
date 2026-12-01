@@ -323,7 +323,39 @@ function writeState(s) {
   fs.writeFileSync(tmp, JSON.stringify(out, null, 2));
   fs.renameSync(tmp, STATE_FILE);
 }
-function setBot(bot, patch) { const s = readState(); s.bots[bot] = { ...s.bots[bot], ...patch, updated: new Date().toISOString() }; writeState(s); return s; }
+function doneIdleDelay() {
+  const n = Number(process.env.GUILD_HALL_DONE_IDLE_MS);
+  return Number.isFinite(n) && n >= 0 ? n : 60000;
+}
+const doneIdleTimers = new Map();
+function clearDoneTimer(bot) {
+  const timer = doneIdleTimers.get(bot);
+  if (!timer) return;
+  clearTimeout(timer);
+  doneIdleTimers.delete(bot);
+}
+function scheduleDoneToIdle(bot) {
+  clearDoneTimer(bot);
+  const timer = setTimeout(() => {
+    doneIdleTimers.delete(bot);
+    try {
+      if (botStatus(bot) !== 'Done') return;
+      setBot(bot, { status: 'Idle', task: '' });
+    } catch (e) { console.error('done idle', e.message); }
+  }, doneIdleDelay());
+  if (typeof timer.unref === 'function') timer.unref();
+  doneIdleTimers.set(bot, timer);
+}
+function setBot(bot, patch) {
+  const s = readState();
+  s.bots[bot] = { ...s.bots[bot], ...patch, updated: new Date().toISOString() };
+  writeState(s);
+  if (patch && Object.prototype.hasOwnProperty.call(patch, 'status')) {
+    clearDoneTimer(bot);
+    if (patch.status === 'Done') scheduleDoneToIdle(bot);
+  }
+  return s;
+}
 
 // quests.log is append-only JSON lines: quest lines {id, bot, task, ts, ...} and update lines {type:'update', id, ...}.
 function allQuests() {
@@ -1727,6 +1759,13 @@ function backfillQuestStatusFromBots() {
   }
 }
 backfillQuestStatusFromBots();
+function idleDoneBotsOnBoot() {
+  const st = readState();
+  for (const [bot, b] of Object.entries(st.bots || {})) {
+    if (b && b.status === 'Done') setBot(bot, { status: 'Idle', task: '' });
+  }
+}
+idleDoneBotsOnBoot();
 async function pumpAll() { for (const bot of BOTS.slice()) await pumpQueue(bot); }
 pumpAll().catch((e) => console.error('queue', e.message));
 setInterval(() => {

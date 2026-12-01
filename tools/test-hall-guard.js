@@ -143,6 +143,7 @@ test('a Shanghai day rolls at midnight, and a Claude reset is kept only when it 
   assert.equal(Guard.shanghaiDay(new Date('2026-06-15T16:30:00Z')), '2026-06-16');
   assert.equal(Guard.shanghaiDay(new Date('2026-06-15T15:30:00Z')), '2026-06-15');
   const iso = Guard.claudeResetIso("Claude's weekly limit hits until December 7, 2026 9:00 AM");
-  assert.match(iso, /^2026-12-07/);
+  const resetDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+  assert.equal(resetDay, '2026-12-07');
   assert.equal(Guard.claudeResetIso('until sometime next week'), '');
 });
