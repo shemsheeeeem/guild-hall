@@ -281,6 +281,20 @@ select { font: 15px var(--pix); color: var(--sand); background: var(--ink); bord
 .pdot.queued { background: var(--amber); }
 .pdot.ask { background: var(--yellow); }
 .queue-strip { margin-bottom: 16px; background: rgba(62,39,49,.55); box-shadow: inset 0 0 0 3px var(--plum); padding: 12px; }
+.campaign-lane { box-shadow: inset 0 0 0 3px var(--amber); }
+.campaign-lane[hidden] { display: none; }
+.sword { font-family: "Noto Sans Symbols 2", "Noto Sans Symbols", sans-serif; }
+.master-btn { height: 44px; align-self: flex-end; }
+.master-btn.on { color: var(--night); background: var(--amber); }
+.camp { padding: 14px; display: grid; gap: 8px; margin-bottom: 10px; }
+.camp h3 { margin: 0; font: 12px/1.5 var(--pixel); color: var(--yellow); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.camp .task, .camp .meta { margin: 0; }
+.cstep { display: grid; gap: 6px; padding: 8px; background: rgba(24,20,37,.35); box-shadow: inset 0 0 0 2px var(--navy); }
+.cstep.flagged { box-shadow: inset 0 0 0 2px var(--yellow); }
+.cstep textarea, .cstep select { width: 100%; font: 14px var(--pix); color: var(--sand); background: var(--ink); border: 0; padding: 8px; box-shadow: inset 0 0 0 2px var(--navy); }
+.qbadge.planning { background: var(--amber); color: var(--night); }
+.qbadge.running { background: var(--cyan); }
+.qbadge.blocked { background: var(--plum); }
 .queue-strip h3 { font: 10px var(--pixel); color: var(--sand); margin: 2px 0 14px; display: flex; align-items: center; gap: 10px; }
 .qqueue { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .needs-pill { border: 0; cursor: pointer; font: inherit; }

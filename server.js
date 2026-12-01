@@ -78,7 +78,7 @@ function builtinEngine(b) { return b === 'gemini' ? 'gemini' : b === 'claude' ? 
 const ENGINE = Object.fromEntries(BOTS.map((b) => [b, builtinEngine(b)]));
 const BUILTIN_BOTS = BOTS.slice();
 const STATUSES = ['Idle', 'Working', 'On Quest', 'Done', 'Error', 'Being summoned', 'Question'];
-const QUEST_STATUSES = ['Posted', 'Working', 'Done', 'Failed', 'Queued', 'Cancelled'];
+const QUEST_STATUSES = ['Posted', 'Working', 'Done', 'Failed', 'Queued', 'Cancelled', 'Planning', 'Running', 'Blocked'];
 const LEGACY_QUEST_STATUS = { Open: 'Posted', 'On Quest': 'Working', Error: 'Failed' };
 function normalizeQuestStatus(s) {
   if (QUEST_STATUSES.includes(s)) return s;
@@ -714,20 +714,21 @@ function localPrompt(bot, task, rec, fallback) {
   const user = mem ? `Memory you already have:\n${mem}\n\nQuest:\n${task}` : task;
   return { system, user };
 }
-let limits = { allowHandoffs: true, dailyQuests: {}, geminiTokens: null, perHour: 10, receive: {} };
+let limits = { allowHandoffs: true, autoStartCampaigns: false, dailyQuests: {}, geminiTokens: null, perHour: 10, receive: {} };
 let usage = { days: {} };
 function loadLimits() {
   try {
     const j = JSON.parse(fs.readFileSync(LIMITS_FILE, 'utf8'));
     limits = {
       allowHandoffs: j.allowHandoffs !== false,
+      autoStartCampaigns: j.autoStartCampaigns === true,
       dailyQuests: j.dailyQuests && typeof j.dailyQuests === 'object' ? j.dailyQuests : {},
       geminiTokens: Guard.numberOrNull(j.geminiTokens),
       perHour: j.perHour == null || j.perHour === '' ? 10 : Guard.numberOrNull(j.perHour),
       receive: j.receive && typeof j.receive === 'object' ? j.receive : {},
     };
     if (limits.perHour == null) limits.perHour = 10;
-  } catch { limits = { allowHandoffs: true, dailyQuests: {}, geminiTokens: null, perHour: 10, receive: {} }; }
+  } catch { limits = { allowHandoffs: true, autoStartCampaigns: false, dailyQuests: {}, geminiTokens: null, perHour: 10, receive: {} }; }
 }
 function saveLimits() {
   const tmp = LIMITS_FILE + '.tmp';
@@ -804,6 +805,7 @@ async function finishLocalQuest(q, r, engineLabel) {
     console.error(`${engineLabel} quest ${q.id} failed`);
   }
   await pumpQueue(q.bot);
+  if (q.campaignId) await advanceCampaign(q.campaignId);
 }
 async function runGeminiQuest(q) {
   const rec = recruitById(q.bot);
@@ -884,7 +886,7 @@ function holdQuest(quest, decision) {
   if (decision.hold === 'needs' && !botIsBusy(quest.bot)) setBot(quest.bot, { status: 'Question', task: quest.task });
   return { code: 201, body: { ok: true, queued: true, held: true, delivered: false, quest, state: readState() } };
 }
-async function createQuest({ bot, task, attachments, scheduleId, parentId, from, hop, bypassHold, forceHold }) {
+async function createQuest({ bot, task, attachments, scheduleId, parentId, from, hop, bypassHold, forceHold, campaignId, stepKey, dependsOn, blocked }) {
   const rec = recruitById(bot);
   if (rec && rec.status === 'summoning') return { code: 409, body: { ok: false, error: `${rec.name} is still being summoned. Try again once they arrive.` } };
   if (rec && rec.status === 'failed') return { code: 409, body: { ok: false, error: `${rec.name}'s summoning failed. Dismiss them and recruit again.` } };
@@ -893,6 +895,12 @@ async function createQuest({ bot, task, attachments, scheduleId, parentId, from,
   if (rec && rec.engine === 'cursor') quest.routeAs = 'cursor';
   if (scheduleId) quest.scheduleId = scheduleId;
   if (parentId) { quest.parentId = parentId; quest.from = from; quest.hop = hop || 1; }
+  if (campaignId) { quest.campaignId = campaignId; quest.stepKey = stepKey; quest.dependsOn = dependsOn || []; quest.baseTask = task; }
+  if (blocked) {
+    quest.status = 'Blocked';
+    fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
+    return { code: 201, body: { ok: true, blocked: true, delivered: false, quest, state: readState() } };
+  }
   if (!bypassHold) {
     const decision = forceHold || Guard.limitDecision({ engine: usageEngine(bot), bot, task, now: new Date(), quests: allQuests(), usage: usage.days, caps: currentCaps() });
     if (decision) return holdQuest(quest, decision);
@@ -928,6 +936,237 @@ async function releaseHeld(q) {
   const live = allQuests().find((x) => x.id === q.id) || q;
   if (botIsBusy(live.bot)) return { code: 201, body: { ok: true, queued: true, delivered: false, quest: { ...live, holdReason: null }, state: readState() } };
   return dispatchQuest({ ...live, holdReason: null, status: 'Queued' });
+}
+const DESK = {
+  eva: ['Guild Master', 'Guild Master', 'Runs the front desk. Every request can land here, and she routes it.'],
+  researchy: ['Shadow Sage / Assassin', 'Research desk', 'Research and fact-check desk. Live-search hunts, script fact-checks, SEO research and site sourcing.'],
+  ghlie: ['Artificer', 'GoHighLevel', 'GoHighLevel automations: workflows, pipelines, funnels and forms.'],
+  emmie: ['Bard', 'Copywriter', 'Wordsmith for email, SMS and LinkedIn copy.'],
+  webbie: ['Rune Architect', 'Website builder', 'Designs and builds websites: pages, layouts and fixes.'],
+  pixie: ['Illusionist', 'Image maker', 'Conjures images: photo-real, documentary and illustrated scenes.'],
+  mo: ['Enchanter / Mage', 'Motion', 'Motion graphics and animation.'],
+  sunny: ['Cleric', 'General helper', 'General helper for anything that does not fit another desk.'],
+  skillsmith: ['Blacksmith / Warrior', 'Skill smith', 'Forges new skills for the other bots.'],
+  dreggbot: ['Alchemist / Summoner', 'Bot designer', 'Designs and hatches new bots.'],
+  cursor: ['Runesmith', 'Code helper', 'Codes and edits repos. Runs as a Cursor agent.'],
+  gemini: ['Twin Star Oracle', 'Oracle', 'Answers with Google Gemini.'],
+  claude: ['Lorekeeper', 'Lorekeeper', 'Writes careful answers with Claude.'],
+};
+function canTakeQuest(id) {
+  const rec = recruitById(id);
+  if (rec && (rec.status === 'summoning' || rec.status === 'failed')) return false;
+  if (id === 'researchy') return true;
+  return canReceive(id);
+}
+function campaignRoster() {
+  return BOTS.filter(canTakeQuest).map((id) => {
+    const rec = recruitById(id);
+    const desk = DESK[id] || ['Adventurer', '', ''];
+    return {
+      id, name: displayName(id), engine: ENGINE[id] || 'grokbot',
+      class: rec ? (rec.cls || '') : desk[0],
+      mainRole: rec ? (rec.mainRole || '') : desk[1],
+      shouldDo: rec ? (rec.shouldDo || '') : desk[2],
+      status: botStatus(id),
+      queue: queuedFor(id).length,
+    };
+  });
+}
+function activeCampaigns() {
+  return allQuests().filter((q) => q.kind === 'campaign' && (q.status === 'Planning' || q.status === 'Running'));
+}
+function campaignById(id) {
+  return allQuests().find((q) => q.id === id && q.kind === 'campaign') || null;
+}
+function campaignKids(id) {
+  return allQuests().filter((q) => q.campaignId === id && q.kind !== 'campaign');
+}
+function stepResultText(q) {
+  let text = q.resultPreview || '';
+  if (q.resultFile) {
+    const full = readResult(q.id);
+    if (full) {
+      const i = full.indexOf('\n---\n');
+      text = (i >= 0 ? full.slice(i + 5) : full).trim();
+    }
+  }
+  if (!text && q.error) text = String(q.error);
+  return String(text || '').slice(0, 2000);
+}
+function extractJson(text) {
+  const raw = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) throw new Error('no object');
+  return JSON.parse(raw.slice(start, end + 1));
+}
+async function storePlan(campaign, parsed) {
+  appendUpdate(campaign.id, { plan: parsed, summary: parsed.summary, title: parsed.summary, status: 'Planning' });
+  if (limits.autoStartCampaigns && !parsed.steps.some((s) => s.flagged)) return approveCampaign(campaign.id, { steps: parsed.steps });
+  const live = campaignById(campaign.id);
+  return { code: 200, body: { ok: true, campaign: live } };
+}
+async function handleCampaignCreate(payload) {
+  const request = String((payload && payload.request) || (payload && payload.task) || '').trim();
+  const resolved = resolveAttachments(payload && payload.attachments);
+  if (resolved.error) return { code: 400, body: { ok: false, error: resolved.error } };
+  if (!request || request.length > 2000) return { code: 400, body: { ok: false, error: 'The request must be 1–2000 characters.' } };
+  if (activeCampaigns().length >= 3) return { code: 409, body: { ok: false, error: 'The hall keeps at most 3 campaigns going at once.' } };
+  const quest = {
+    id: newId(), bot: 'eva', task: request, ts: new Date().toISOString(), engine: 'grokbot',
+    status: 'Planning', kind: 'campaign', title: request.slice(0, 80), plan: null,
+  };
+  if (resolved.list.length) quest.attachments = resolved.list.map((a) => ({ id: a.id, filename: a.filename, mime: a.mime }));
+  fs.appendFileSync(QUEST_LOG, JSON.stringify(quest) + '\n');
+  const body = { action: 'plan', campaignId: quest.id, request, attachments: resolved.list, roster: campaignRoster() };
+  let hook = { ok: true };
+  try { hook = await postWebhook(body); } catch (e) { hook = { ok: false, error: 'webhook request failed' }; }
+  if (!hook.ok) {
+    appendUpdate(quest.id, { planError: String(hook.error || 'webhook request failed').slice(0, 300) });
+    fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: hook.error, failedAt: new Date().toISOString() }) + '\n');
+  }
+  return { code: 201, body: { ok: true, delivered: !!hook.ok, campaign: campaignById(quest.id), quest: campaignById(quest.id), state: readState() } };
+}
+async function handleCampaignPlan(id, payload) {
+  const campaign = campaignById(id);
+  if (!campaign) return { code: 404, body: { ok: false, error: 'No such campaign.' } };
+  if (campaign.status !== 'Planning') return { code: 409, body: { ok: false, error: 'This campaign is no longer waiting for a plan.' } };
+  const parsed = Guard.validatePlan(payload, directory().map((a) => a.id === 'researchy' ? { ...a, canReceive: true } : a));
+  if (parsed.error) return { code: 400, body: { ok: false, error: parsed.error } };
+  return storePlan(campaign, parsed);
+}
+async function handleCampaignGemini(id) {
+  const campaign = campaignById(id);
+  if (!campaign) return { code: 404, body: { ok: false, error: 'No such campaign.' } };
+  if (campaign.status !== 'Planning') return { code: 409, body: { ok: false, error: 'This campaign is no longer waiting for a plan.' } };
+  if (!GEMINI_KEY && process.env.GUILD_HALL_STUB_ENGINES !== '1') return { code: 409, body: { ok: false, error: 'Gemini is not configured.' } };
+  const roster = campaignRoster();
+  const ask = `Split this guild request into a plan. Reply with one JSON object only, no markdown. The shape is {"summary":"...","steps":[{"key":"s1","to":"<adventurer id or name>","task":"...","dependsOn":[]}]}. Use at most 8 steps. dependsOn may only list keys of earlier steps. Choose targets only from this roster:\n${JSON.stringify(roster)}\n\nRequest:\n${campaign.task}`;
+  const r = await runGeminiModels(ask, 'You plan work for Matthew\'s Guild Hall. Reply with JSON only.');
+  if (!r.ok) return { code: 502, body: { ok: false, error: 'Gemini could not write a plan.' } };
+  let json;
+  try { json = extractJson(r.text); } catch { return { code: 400, body: { ok: false, error: 'Gemini did not return a plan. Nothing was saved.' } }; }
+  const parsed = Guard.validatePlan(json, directory().map((a) => a.id === 'researchy' ? { ...a, canReceive: true } : a));
+  if (parsed.error) return { code: 400, body: { ok: false, error: parsed.error + ' Nothing was saved.' } };
+  return storePlan(campaign, parsed);
+}
+async function approveCampaign(id, payload) {
+  const campaign = campaignById(id);
+  if (!campaign) return { code: 404, body: { ok: false, error: 'No such campaign.' } };
+  if (campaign.status !== 'Planning') return { code: 409, body: { ok: false, error: 'This campaign is not waiting for approval.' } };
+  const source = payload && Array.isArray(payload.steps) ? { summary: (payload.summary || (campaign.plan && campaign.plan.summary) || campaign.task), steps: payload.steps } : campaign.plan;
+  if (!source) return { code: 409, body: { ok: false, error: 'There is no plan to approve yet.' } };
+  const parsed = Guard.validatePlan(source, directory().map((a) => a.id === 'researchy' ? { ...a, canReceive: true } : a));
+  if (parsed.error) return { code: 400, body: { ok: false, error: parsed.error } };
+  const incoming = (payload && Array.isArray(payload.steps) ? payload.steps : (campaign.plan && campaign.plan.steps) || []);
+  for (const step of parsed.steps) {
+    if (!step.flagged) continue;
+    const row = incoming.find((s) => String(s.key || '').trim() === step.key);
+    if (!row || row.allow !== true) return { code: 400, body: { ok: false, error: 'Tick every flagged step before approving. A flagged step asks to send, post, buy, or delete.' } };
+  }
+  appendUpdate(campaign.id, { status: 'Running', plan: parsed, summary: parsed.summary, title: parsed.summary, startedAt: new Date().toISOString() });
+  const children = [];
+  for (const step of parsed.steps) {
+    const made = await createQuest({
+      bot: step.to, task: step.task, parentId: campaign.id, from: 'eva',
+      campaignId: campaign.id, stepKey: step.key, dependsOn: step.dependsOn,
+      blocked: step.dependsOn.length > 0,
+    });
+    if (made.body && made.body.quest) children.push(made.body.quest);
+  }
+  return { code: 200, body: { ok: true, campaign: campaignById(id), children, state: readState() } };
+}
+async function startBlocked(q, context) {
+  const base = q.baseTask || q.task;
+  const ctx = String(context || '').slice(0, 2000);
+  const task = ctx ? `${base}\n\nContext from earlier steps:\n${ctx}` : base;
+  const decision = Guard.limitDecision({ engine: usageEngine(q.bot), bot: q.bot, task, now: new Date(), quests: allQuests().filter((row) => row.id !== q.id), usage: usage.days, caps: currentCaps() });
+  if (decision) {
+    const patch = { task, status: 'Queued', holdReason: decision.hold === 'limit' ? 'held: limit reached' : (decision.reason || 'held: needs you'), holdDay: Guard.shanghaiDay(new Date()), queuePos: queuedFor(q.bot).reduce((m, row) => Math.max(m, row.queuePos | 0), 0) + 1 };
+    if (decision.hold === 'needs') patch.question = { text: decision.question, options: ['Run it', 'Cancel'], askedAt: new Date().toISOString() };
+    appendUpdate(q.id, patch);
+    if (decision.hold === 'needs' && !botIsBusy(q.bot)) setBot(q.bot, { status: 'Question', task });
+    return;
+  }
+  appendUpdate(q.id, { task, status: 'Queued', holdReason: null });
+  const live = allQuests().find((row) => row.id === q.id) || { ...q, task, status: 'Queued', holdReason: null };
+  if (botIsBusy(live.bot)) return;
+  await dispatchQuest({ ...live, status: 'Queued' });
+}
+async function maybeFinishCampaign(campaignId) {
+  const campaign = campaignById(campaignId);
+  if (!campaign || campaign.status === 'Cancelled' || campaign.status === 'Planning') return;
+  if (campaign.reported && campaign.status === 'Done') return;
+  const kids = campaignKids(campaignId).filter((q) => q.status !== 'Cancelled');
+  if (!kids.length) return;
+  if (!kids.every((q) => q.status === 'Done' || q.status === 'Failed')) return;
+  const order = new Map(((campaign.plan && campaign.plan.steps) || []).map((s, i) => [s.key, i]));
+  kids.sort((a, b) => (order.get(a.stepKey) || 0) - (order.get(b.stepKey) || 0));
+  const steps = kids.map((q) => ({
+    key: q.stepKey, bot: q.bot, name: displayName(q.bot),
+    status: q.status === 'Failed' ? 'Error' : 'Done',
+    result: stepResultText(q).slice(0, 800),
+  }));
+  appendUpdate(campaignId, { status: 'Done', reported: true, report: steps, finishedAt: new Date().toISOString() });
+  const body = { action: 'campaign-done', campaignId, request: campaign.task, steps };
+  let hook = { ok: true };
+  try { hook = await postWebhook(body); } catch (e) { hook = { ok: false, error: 'webhook request failed' }; }
+  if (!hook.ok) {
+    appendUpdate(campaignId, { campaignNotifyError: String(hook.error || 'webhook request failed').slice(0, 300) });
+    fs.appendFileSync(PENDING_LOG, JSON.stringify({ ...body, error: hook.error, failedAt: new Date().toISOString() }) + '\n');
+  }
+}
+async function advanceCampaign(campaignId) {
+  const campaign = campaignById(campaignId);
+  if (!campaign || campaign.status === 'Cancelled' || campaign.status === 'Planning') return;
+  const kids = campaignKids(campaignId);
+  const byKey = new Map(kids.map((q) => [q.stepKey, q]));
+  for (const kid of kids) {
+    if (kid.status !== 'Blocked') continue;
+    const deps = (kid.dependsOn || []).map((key) => byKey.get(key)).filter(Boolean);
+    if (deps.length !== (kid.dependsOn || []).length) continue;
+    if (!deps.every((d) => d.status === 'Done')) continue;
+    const context = deps.map((d) => `${displayName(d.bot)} (${d.stepKey}): ${stepResultText(d)}`).join('\n\n');
+    await startBlocked(kid, context);
+  }
+  await maybeFinishCampaign(campaignId);
+}
+function cancelCampaign(id) {
+  const campaign = campaignById(id);
+  if (!campaign) return { code: 404, body: { ok: false, error: 'No such campaign.' } };
+  if (campaign.status === 'Done' || campaign.status === 'Cancelled') return { code: 409, body: { ok: false, error: 'This campaign is already finished.' } };
+  appendUpdate(id, { status: 'Cancelled', cancelledAt: new Date().toISOString() });
+  for (const kid of campaignKids(id)) {
+    if (kid.status === 'Queued' || kid.status === 'Blocked') appendUpdate(kid.id, { status: 'Cancelled', cancelledAt: new Date().toISOString() });
+  }
+  return { code: 200, body: { ok: true, campaign: campaignById(id) } };
+}
+async function retryCampaignStep(id, payload) {
+  const campaign = campaignById(id);
+  if (!campaign) return { code: 404, body: { ok: false, error: 'No such campaign.' } };
+  const key = String((payload && payload.stepKey) || '').trim();
+  const kid = campaignKids(id).find((q) => q.stepKey === key);
+  if (!kid || kid.status !== 'Failed') return { code: 409, body: { ok: false, error: 'Only a failed step can be retried.' } };
+  let bot = kid.bot;
+  if (payload && payload.to) {
+    const who = Guard.resolveAdventurer(payload.to, directory().map((a) => a.id === 'researchy' ? { ...a, canReceive: true } : a));
+    if (!who || (who.canReceive === false && who.id !== 'researchy')) return { code: 400, body: { ok: false, error: 'Unknown adventurer.' } };
+    bot = who.id;
+  }
+  appendUpdate(id, { status: 'Running', reported: false });
+  const task = kid.baseTask || kid.task;
+  const decision = Guard.limitDecision({ engine: usageEngine(bot), bot, task, now: new Date(), quests: allQuests().filter((q) => q.id !== kid.id), usage: usage.days, caps: currentCaps() });
+  if (decision) {
+    const patch = { bot, task, status: 'Queued', error: null, holdReason: decision.hold === 'limit' ? 'held: limit reached' : (decision.reason || 'held: needs you'), holdDay: Guard.shanghaiDay(new Date()) };
+    if (decision.hold === 'needs') patch.question = { text: decision.question, options: ['Run it', 'Cancel'], askedAt: new Date().toISOString() };
+    appendUpdate(kid.id, patch);
+    return { code: 200, body: { ok: true, held: true, quest: { ...kid, ...patch }, campaign: campaignById(id) } };
+  }
+  appendUpdate(kid.id, { bot, task, status: 'Queued', error: null, holdReason: null, finishedAt: null });
+  const live = allQuests().find((q) => q.id === kid.id);
+  if (botIsBusy(bot)) return { code: 200, body: { ok: true, queued: true, quest: live, campaign: campaignById(id) } };
+  const ran = await dispatchQuest({ ...live, status: 'Queued' });
+  return { code: ran.code, body: { ...ran.body, campaign: campaignById(id) } };
 }
 async function handleQuest(req, res) {
   let payload;
@@ -1018,6 +1257,7 @@ async function handleStatus(req, res) {
     await pumpQueue(bot);
     if (q && q.bot && q.bot !== bot) await pumpQueue(q.bot);
   }
+  if (updated && updated.campaignId && (updated.status === 'Done' || updated.status === 'Failed')) await advanceCampaign(updated.campaignId);
   return send(res, 200, { ok: true, state: readState(), quest: updated, recruit: rec ? publicRecruit(rec) : undefined });
 }
 async function handleQuestAnswer(req, res, id) {
@@ -1135,8 +1375,10 @@ function publicUsage() {
   return {
     day,
     engines: { gemini: pick('gemini'), claude: pick('claude'), grokbot: pick('grokbot'), cursor: pick('cursor') },
+    geminiPlanner: !!(GEMINI_KEY || process.env.GUILD_HALL_STUB_ENGINES === '1'),
     limits: {
       allowHandoffs: limits.allowHandoffs !== false,
+      autoStartCampaigns: limits.autoStartCampaigns === true,
       dailyQuests: limits.dailyQuests || {},
       geminiTokens: limits.geminiTokens,
       perHour: limits.perHour == null ? 10 : limits.perHour,
@@ -1147,6 +1389,7 @@ function publicUsage() {
 function applyLimits(payload) {
   if (!payload || typeof payload !== 'object') return { error: 'Invalid limits.' };
   if (payload.allowHandoffs != null) limits.allowHandoffs = !!payload.allowHandoffs;
+  if (payload.autoStartCampaigns != null) limits.autoStartCampaigns = !!payload.autoStartCampaigns;
   if (payload.perHour != null && payload.perHour !== '') {
     const n = Guard.numberOrNull(payload.perHour);
     if (n == null || n > 100) return { error: 'Quests per hour must be a whole number from 0 to 100.' };
@@ -1412,6 +1655,30 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/quest-uploads' && req.method === 'POST') return await handleUpload(req, res);
     const up = url.pathname.match(/^\/api\/quest-uploads\/([a-f0-9]{24})$/i);
     if (up && req.method === 'GET') return handleGetUpload(req, res, up[1].toLowerCase());
+    if (url.pathname === '/api/campaign' && req.method === 'POST') {
+      let payload; try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const made = await handleCampaignCreate(payload); return send(res, made.code, made.body);
+    }
+    const camp = url.pathname.match(/^\/api\/campaign\/([a-z0-9-]+)\/(plan|gemini|approve|cancel|retry)$/i);
+    if (camp && req.method === 'POST' && camp[2].toLowerCase() === 'plan') {
+      if (!isLoopback(req)) return send(res, 403, { ok: false, error: 'Plans are only accepted from localhost' });
+      let payload; try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const planned = await handleCampaignPlan(camp[1], payload); return send(res, planned.code, planned.body);
+    }
+    if (camp && req.method === 'POST' && camp[2].toLowerCase() === 'gemini') {
+      const planned = await handleCampaignGemini(camp[1]); return send(res, planned.code, planned.body);
+    }
+    if (camp && req.method === 'POST' && camp[2].toLowerCase() === 'approve') {
+      let payload = {}; try { payload = JSON.parse(await readBody(req) || '{}'); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const approved = await approveCampaign(camp[1], payload); return send(res, approved.code, approved.body);
+    }
+    if (camp && req.method === 'POST' && camp[2].toLowerCase() === 'cancel') {
+      const cancelled = cancelCampaign(camp[1]); return send(res, cancelled.code, cancelled.body);
+    }
+    if (camp && req.method === 'POST' && camp[2].toLowerCase() === 'retry') {
+      let payload = {}; try { payload = JSON.parse(await readBody(req) || '{}'); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const retried = await retryCampaignStep(camp[1], payload); return send(res, retried.code, retried.body);
+    }
     if (url.pathname === '/api/quest' && req.method === 'POST') return await handleQuest(req, res);
     const ans = url.pathname.match(/^\/api\/quest\/([a-z0-9-]+)\/(answer|dismiss|cancel|front|release)$/i);
     if (ans && req.method === 'POST' && ans[2].toLowerCase() === 'answer') return await handleQuestAnswer(req, res, ans[1]);

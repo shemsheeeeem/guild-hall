@@ -110,6 +110,35 @@ test('limits hold a quest, and the third repeat in 30 minutes is a loop', () => 
   assert.equal(open, null);
 });
 
+test('a campaign plan checks targets, order, the 8-step cap, and flagged steps', () => {
+  const directory = [
+    { id: 'eva', name: 'Eva', canReceive: true },
+    { id: 'researchy', name: 'Researchy', canReceive: true },
+    { id: 'sunny', name: 'Sunny', canReceive: true },
+    { id: 'pixie', name: 'Pixie', canReceive: false },
+  ];
+  const step = (key, to, task, dependsOn) => ({ key, to, task, dependsOn });
+  const ok = Guard.validatePlan({
+    summary: 'Split the shop work.',
+    steps: [step('s0', 'Sunny', 'Compare the prices.', []), step('s1', 'researchy', 'Check the claim.', ['s0'])],
+  }, directory);
+  assert.equal(ok.error, undefined);
+  assert.equal(ok.steps[0].to, 'sunny');
+  assert.equal(ok.steps[1].flagged, false);
+  assert.deepEqual(ok.steps[1].dependsOn, ['s0']);
+  const flagged = Guard.validatePlan({ summary: 'Careful.', steps: [step('s0', 'eva', 'Please send the receipt.', [])] }, directory);
+  assert.equal(flagged.steps[0].flagged, true);
+  assert.equal(Guard.validatePlan({ summary: 'Nope.', steps: [step('s0', 'Researchy-only', 'Check it.', [])] }, directory).error.includes('real adventurer'), true);
+  assert.equal(Guard.validatePlan({ summary: 'Nope.', steps: [step('s0', 'Pixie', 'Draw it.', [])] }, directory).error.includes('does not receive'), true);
+  assert.match(Guard.validatePlan({ summary: 'Loop.', steps: [step('s0', 'eva', 'First.', ['s1']), step('s1', 'sunny', 'Second.', ['s0'])] }, directory).error, /earlier keys|cycle/);
+  assert.match(Guard.validatePlan({ summary: 'Self.', steps: [step('s0', 'eva', 'Again.', ['s0'])] }, directory).error, /earlier keys|cycle/);
+  const eight = [];
+  for (let i = 0; i < 8; i++) eight.push(step('s' + i, 'eva', 'Step ' + i, i ? ['s' + (i - 1)] : []));
+  assert.equal(Guard.validatePlan({ summary: 'Full.', steps: eight }, directory).error, undefined);
+  eight.push(step('s8', 'eva', 'One too many.', []));
+  assert.match(Guard.validatePlan({ summary: 'Too many.', steps: eight }, directory).error, /8 steps/);
+});
+
 test('a Shanghai day rolls at midnight, and a Claude reset is kept only when it parses', () => {
   assert.equal(Guard.shanghaiDay(new Date('2026-06-15T16:30:00Z')), '2026-06-16');
   assert.equal(Guard.shanghaiDay(new Date('2026-06-15T15:30:00Z')), '2026-06-15');

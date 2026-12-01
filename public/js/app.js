@@ -154,13 +154,16 @@ function questCard(q) {
   const preview = finished && (q.resultPreview || q.error) ? `<span class="qpreview">${esc(q.resultPreview || q.error)}</span>` : '';
   const askTag = openQ ? '<span class="tag ask">Needs your answer</span>' : '';
   const holdTag = q.holdReason ? `<span class="tag ask">${esc(q.holdReason)}</span>` : '';
-  const from = q.from ? `<span class="qfrom">↳ from ${esc(nameOf(q.from))}</span>` : '';
+  const camp = q.campaignId ? quests.find((c) => c.id === q.campaignId && c.kind === 'campaign') : null;
+  const stepN = camp && camp.plan ? (camp.plan.steps || []).findIndex((s) => s.key === q.stepKey) + 1 : 0;
+  const campLabel = camp ? `<span class="qfrom"><span class="sword">⚔</span> ${esc(camp.summary || camp.title || camp.task)} · step ${stepN || '?'}</span>` : '';
+  const from = q.from && !camp ? `<span class="qfrom">↳ from ${esc(nameOf(q.from))}</span>` : '';
   const kids = quests.filter((c) => c.parentId === q.id);
   const kidBlock = !kids.length ? '' : (kids.every((c) => normQuestStatus(c.status) === 'Done')
     ? kids.map((c) => `<span class="qpreview">${esc(nameOf(c.bot))}: ${esc(c.resultPreview || c.task)}</span>`).join('')
     : `<span class="qfrom">${kids.length} handoff${kids.length === 1 ? '' : 's'} still out</span>`);
   b.innerHTML = `<span class="who">${esc(nameOf(q.bot))}<time>${esc(ago(q.finishedAt || q.ts))}</time></span><span class="task">${esc(q.task)}</span>
-    <span class="tags">${questBadge(st)}${engineTag(q.engine)}${askTag}${holdTag}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>${from}${kidBlock}${preview}${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
+    <span class="tags">${questBadge(st)}${engineTag(q.engine)}${askTag}${holdTag}${q.resultFile ? '<span class="tag res">Result</span>' : ''}</span>${campLabel}${from}${kidBlock}${preview}${window.QuestAttach ? QuestAttach.thumbsHtml(q.attachments) : ''}`;
   if (c) b.prepend(face(c));
   b.addEventListener('click', () => openQuest(q));
   wrap.append(b);
@@ -185,7 +188,8 @@ function renderQuests() {
   document.querySelectorAll('.qask input').forEach((inp) => { if (document.activeElement === inp) drafts.set(inp.closest('.qask').dataset.qid, inp.value); });
   const f = el('questFilter');
   if (f.options.length <= 1) for (const c of ROSTER) f.add(new Option(c.name, c.id));
-  const list = quests.filter((q) => !f.value || q.bot === f.value);
+  const list = quests.filter((q) => q.kind !== 'campaign' && (!f.value || q.bot === f.value));
+  renderCampaigns(f.value);
   const cols = {
     colQueue: list.filter((q) => q.status === 'Queued'),
     colOpen: list.filter((q) => q.status === 'Posted' || q.status === 'Open'),
@@ -206,6 +210,99 @@ function renderQuests() {
   el('questCount').textContent = `${list.length} quest${list.length === 1 ? '' : 's'}`;
 }
 el('questFilter').addEventListener('change', renderQuests);
+
+function linkify(text) {
+  return String(text || '').split(/(https?:\/\/[^\s]+)/g).map((part, i) => i % 2 ? `<a href="${esc(part)}" target="_blank" rel="noopener">${esc(part)}</a>` : esc(part)).join('');
+}
+function campaignTitle(q) { return q.summary || q.title || q.task; }
+function renderCampaigns(filter) {
+  const lane = el('campaignLane'); const box = el('colCampaign'); if (!lane || !box) return;
+  const camps = quests.filter((q) => q.kind === 'campaign' && (!filter || q.bot === filter || quests.some((c) => c.campaignId === q.id && c.bot === filter)));
+  lane.hidden = !camps.length;
+  if (box.contains(document.activeElement)) return;
+  box.innerHTML = '';
+  for (const camp of camps) box.append(campaignCard(camp));
+}
+function campaignCard(camp) {
+  const planSteps = (camp.plan && camp.plan.steps) || [];
+  const order = new Map(planSteps.map((s, i) => [s.key, i]));
+  const kids = quests.filter((q) => q.campaignId === camp.id && q.kind !== 'campaign').sort((a, b) => (order.get(a.stepKey) || 0) - (order.get(b.stepKey) || 0));
+  const done = kids.filter((q) => normQuestStatus(q.status) === 'Done').length;
+  const total = kids.length || ((camp.plan && camp.plan.steps) || []).length;
+  const art = document.createElement('article');
+  art.className = 'camp parchment';
+  art.dataset.id = camp.id;
+  const steps = planSteps;
+  const awaiting = camp.status === 'Planning' && steps.length;
+  let body = '';
+  if (awaiting) {
+    body = steps.map((s, i) => `<div class="cstep${s.flagged ? ' flagged' : ''}" data-key="${esc(s.key)}">
+      <div class="meta">Step ${i + 1}${s.dependsOn && s.dependsOn.length ? ' · after ' + esc(s.dependsOn.join(', ')) : ''}</div>
+      <select class="step-to">${ROSTER.map((c) => `<option value="${esc(c.id)}"${c.id === s.to ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <textarea class="step-task" maxlength="2000" rows="2">${esc(s.task)}</textarea>
+      ${s.flagged ? '<label class="check"><input type="checkbox" class="step-allow"> Allow this step. It asks to send, post, buy, or delete.</label>' : ''}
+      <button type="button" class="btn ghost tiny" data-act="remove">Remove step</button>
+    </div>`).join('');
+  } else if (camp.status === 'Done' && (camp.report || kids.length)) {
+    const rows = kids.length ? kids : [];
+    body = rows.map((q, i) => `<div class="cstep"><div class="meta"><span class="sword">⚔</span> ${esc(campaignTitle(camp))} · step ${i + 1} · ${esc(nameOf(q.bot))} · ${esc(normQuestStatus(q.status) === 'Failed' ? 'Error' : q.status)}</div><p class="task">${linkify(q.resultPreview || q.error || q.task)}</p></div>`).join('');
+  } else if (kids.length) {
+    body = kids.map((q) => {
+      const n = steps.findIndex((s) => s.key === q.stepKey) + 1;
+      const failed = normQuestStatus(q.status) === 'Failed';
+      return `<div class="cstep" data-key="${esc(q.stepKey || '')}"><div class="meta"><span class="sword">⚔</span> ${esc(campaignTitle(camp))} · step ${n || '?'} · ${esc(nameOf(q.bot))} · ${esc(q.status === 'Blocked' ? 'Blocked' : q.status)}</div><p class="task">${esc(q.baseTask || q.task)}</p>${failed ? `<div class="row"><select class="step-re">${ROSTER.map((c) => `<option value="${esc(c.id)}"${c.id === q.bot ? ' selected' : ''}>${esc(c.name)}</option>`).join('')}</select><button type="button" class="btn tiny" data-act="retry">Retry</button></div>` : ''}</div>`;
+    }).join('');
+  } else body = '<p class="muted">Waiting for a plan.</p>';
+  const geminiBtn = window.usage && window.usage.geminiPlanner && camp.status === 'Planning' ? '<button type="button" class="btn ghost" data-act="gemini">Plan with Gemini</button>' : '';
+  const actions = awaiting
+    ? `${geminiBtn}<button type="button" class="btn ghost tiny" data-act="add">Add step</button><button type="button" class="btn" data-act="approve">Approve</button><button type="button" class="btn ghost" data-act="cancel">Cancel</button>`
+    : (camp.status === 'Planning' ? `${geminiBtn}<button type="button" class="btn ghost" data-act="cancel">Cancel</button>` : (camp.status === 'Running' ? '<button type="button" class="btn ghost" data-act="cancel">Cancel</button>' : ''));
+  art.innerHTML = `<h3>${esc(campaignTitle(camp))} ${questBadge(camp.status)} <span class="meta">${done}/${total || 0} done</span></h3><p class="task">${esc(camp.task)}</p><div class="csteps">${body}</div><div class="row">${actions}</div><p class="msg err"></p>`;
+  art.addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-act]'); if (!btn) return;
+    e.stopPropagation();
+    const act = btn.dataset.act;
+    const msg = art.querySelector('.msg'); msg.textContent = '';
+    if (act === 'remove') { const row = btn.closest('.cstep'); if (art.querySelectorAll('.cstep').length > 1) row.remove(); return; }
+    if (act === 'add') {
+      const key = 's' + Math.random().toString(36).slice(2, 7);
+      const row = document.createElement('div'); row.className = 'cstep'; row.dataset.key = key;
+      row.innerHTML = `<div class="meta">New step</div><select class="step-to">${ROSTER.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</select><textarea class="step-task" maxlength="2000" rows="2"></textarea><button type="button" class="btn ghost tiny" data-act="remove">Remove step</button>`;
+      art.querySelector('.csteps').append(row); return;
+    }
+    if (act === 'cancel') { await fetch('/api/campaign/' + encodeURIComponent(camp.id) + '/cancel', { method: 'POST' }); await window.guildRefresh(); return; }
+    if (act === 'gemini') {
+      btn.disabled = true;
+      const r = await fetch('/api/campaign/' + encodeURIComponent(camp.id) + '/gemini', { method: 'POST' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { msg.textContent = j.error || 'Gemini did not return a plan.'; btn.disabled = false; return; }
+      await window.guildRefresh(); return;
+    }
+    if (act === 'retry') {
+      const row = btn.closest('.cstep');
+      const r = await fetch('/api/campaign/' + encodeURIComponent(camp.id) + '/retry', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stepKey: row.dataset.key, to: row.querySelector('.step-re').value }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { msg.textContent = j.error || 'Could not retry that step.'; return; }
+      await window.guildRefresh(); return;
+    }
+    if (act === 'approve') {
+      const edited = [...art.querySelectorAll('.cstep')].map((row, i, all) => {
+        const prev = all.slice(0, i).map((p) => p.dataset.key);
+        const original = steps.find((s) => s.key === row.dataset.key);
+        return {
+          key: row.dataset.key, to: row.querySelector('.step-to').value, task: row.querySelector('.step-task').value.trim(),
+          dependsOn: original ? (original.dependsOn || []).filter((k) => prev.includes(k)) : [],
+          allow: !!(row.querySelector('.step-allow') && row.querySelector('.step-allow').checked),
+        };
+      });
+      const r = await fetch('/api/campaign/' + encodeURIComponent(camp.id) + '/approve', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ summary: camp.summary || camp.task, steps: edited }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) { msg.textContent = j.error || 'Could not approve the plan.'; return; }
+      await window.guildRefresh();
+    }
+  });
+  return art;
+}
 
 function renderNeeds() {
   const box = el('needsList'); if (!box) return;
@@ -366,6 +463,7 @@ async function renderAutomations() {
       <form id="limitsForm" class="limits-form parchment" autocomplete="off">
         <h3>Limits</h3>
         <label class="check"><input id="limHandoff" type="checkbox" checked> Allow handoffs</label>
+        <label class="check"><input id="limAuto" type="checkbox"> Auto-start Guild Master plans</label>
         <label class="field">Quests per adventurer each hour<input id="limHour" type="number" min="0" max="100" step="1" value="10"></label>
         <label class="field">Gemini tokens per day (empty means no cap)<input id="limTokens" type="number" min="0" step="1" placeholder="no cap"></label>
         <div class="grid2">
@@ -400,6 +498,7 @@ function fillLimits() {
   const lim = (window.usage && window.usage.limits) || {};
   const daily = lim.dailyQuests || {};
   el('limHandoff').checked = lim.allowHandoffs !== false;
+  if (el('limAuto')) el('limAuto').checked = lim.autoStartCampaigns === true;
   el('limHour').value = lim.perHour == null ? 10 : String(lim.perHour);
   el('limTokens').value = lim.geminiTokens == null ? '' : String(lim.geminiTokens);
   el('limGem').value = daily.gemini == null ? '' : String(daily.gemini);
@@ -413,6 +512,7 @@ async function saveLimits(e) {
   const blank = (id) => { const v = el(id).value.trim(); return v === '' ? '' : Number(v); };
   const body = {
     allowHandoffs: el('limHandoff').checked,
+    autoStartCampaigns: el('limAuto') ? el('limAuto').checked : false,
     perHour: Number(el('limHour').value),
     geminiTokens: blank('limTokens'),
     dailyQuests: { gemini: blank('limGem'), claude: blank('limClaude'), grokbot: blank('limGrok'), cursor: blank('limCursor') },
@@ -823,7 +923,7 @@ const input = el('composerInput');
 function setTarget(id) {
   target = id; const c = byId[id];
   el('targetName').textContent = '@' + c.name; drawFaceInto(el('targetFace'), c);
-  input.placeholder = id === 'eva' ? 'Send a quest to the Guild Master…' : `Send a quest to ${c.name}…`;
+  if (!masterMode) input.placeholder = id === 'eva' ? 'Send a quest to the Guild Master…' : `Send a quest to ${c.name}…`;
 }
 function openPicker(filter = '') {
   const ul = el('picker'); ul.innerHTML = '';
@@ -839,7 +939,17 @@ function openPicker(filter = '') {
   ul.hidden = !list.length;
 }
 function closePicker() { el('picker').hidden = true; }
-el('targetBtn').addEventListener('click', () => (el('picker').hidden ? openPicker() : closePicker()));
+let masterMode = false;
+function syncMaster() {
+  const btn = el('masterBtn'); if (!btn) return;
+  btn.classList.toggle('on', masterMode);
+  btn.setAttribute('aria-pressed', masterMode ? 'true' : 'false');
+  el('targetBtn').disabled = masterMode;
+  input.placeholder = masterMode ? 'Ask the Guild Master to split this work…' : (target === 'eva' ? 'Send a quest to the Guild Master…' : `Send a quest to ${byId[target] ? byId[target].name : 'them'}…`);
+  el('composerSend').textContent = masterMode ? 'Ask ▶' : 'Send ▶';
+}
+if (el('masterBtn')) el('masterBtn').addEventListener('click', () => { masterMode = !masterMode; syncMaster(); });
+el('targetBtn').addEventListener('click', () => { if (masterMode) return; el('picker').hidden ? openPicker() : closePicker(); });
 input.addEventListener('input', () => {
   input.style.height = 'auto'; input.style.height = Math.min(160, input.scrollHeight) + 'px';
   const m = input.value.match(/^@(\S*)$/); if (m) openPicker(m[1]); else if (!input.value.startsWith('@')) closePicker();
@@ -863,11 +973,17 @@ el('composer').addEventListener('submit', async (e) => {
   if (!task && !attachmentIds.length) return;
   const btn = el('composerSend'); btn.disabled = true;
   try {
-    const r = await fetch('/api/quest', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ bot: target, task, attachments: attachmentIds }) });
+    const path = masterMode ? '/api/campaign' : '/api/quest';
+    const body = masterMode ? { request: task, attachments: attachmentIds } : { bot: target, task, attachments: attachmentIds };
+    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error || 'Failed');
-    state = j.state; quests.unshift(j.quest); input.value = ''; input.style.height = 'auto';
+    state = j.state || state; if (j.quest) quests.unshift(j.quest); input.value = ''; input.style.height = 'auto';
     if (composerAttach) composerAttach.clear();
-    if (j.held) toast((j.quest && j.quest.holdReason) || 'Held.');
+    if (masterMode) {
+      if (j.delivered === false) toast(j.error || 'The request is saved, but the planner was not told.', true);
+      else toast('The Guild Master is splitting that up.');
+      location.hash = '#/quests';
+    } else if (j.held) toast((j.quest && j.quest.holdReason) || 'Held.');
     else if (j.queued) toast(`Queued for ${nameOf(target)}. They will start it when they are free.`);
     else if (j.delivered === false) toast(j.error || 'Not delivered.', true);
     else toast(j.engine === 'gemini' ? 'Gemini is reading the stars…' : j.engine === 'claude' ? 'Claude is opening the archives…' : `Quest sent to ${nameOf(target)}!`);

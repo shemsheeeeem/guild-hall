@@ -58,6 +58,10 @@
         <label class="sel">Adventurer <select id="questFilter"><option value="">All adventurers</option></select></label>
         <span class="muted" id="questCount"></span>
       </div>
+      <div class="queue-strip campaign-lane" id="campaignLane" hidden>
+        <h3><i class="pdot quest"></i>Campaigns</h3>
+        <div class="cards" id="colCampaign"></div>
+      </div>
       <div class="queue-strip">
         <h3><i class="pdot queued"></i>Queued</h3>
         <div class="cards" id="colQueue"></div>
@@ -97,6 +101,7 @@
 
     <form class="composer" id="composer" autocomplete="off">
       <button type="button" class="target" id="targetBtn" aria-haspopup="listbox"><canvas id="targetFace" width="24" height="30"></canvas><span id="targetName">@Eva</span><i class="caret"></i></button>
+      <button type="button" class="btn ghost master-btn" id="masterBtn" aria-pressed="false">Ask the Guild Master</button>
       <ul class="picker" id="picker" role="listbox" hidden></ul>
       <div class="composer-main">
         <div id="composerAttaches" class="attaches" hidden></div>
