@@ -67,8 +67,12 @@ function applyRecruits(list) {
 
 async function refresh() {
   try {
-    const [s, q, rc, sch, usage, memory] = await Promise.all([
-      fetch('/api/state').then((r) => r.json()),
+    const stateRes = await fetch('/api/state');
+    if (stateRes.status === 401) { location.href = '/login'; return; }
+    const s = await stateRes.json();
+    const logoutLink = document.getElementById('logoutLink');
+    if (logoutLink) logoutLink.hidden = !s.authRequired;
+    const [q, rc, sch, usage, memory] = await Promise.all([
       fetch('/api/quests?limit=300').then((r) => r.json()),
       fetch('/api/recruits').then((r) => r.json()).catch(() => null),
       fetch('/api/schedules').then((r) => r.json()).catch(() => null),

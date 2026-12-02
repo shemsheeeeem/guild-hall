@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src file:; script-src 'unsafe-inline'; img-src data:">
+<title>Guild Hall</title>
+<style>
+@font-face{font-family:'P2P';src:url('app-assets/PressStart2P-Regular.ttf')}
+@font-face{font-family:'Pix';src:url('app-assets/PixelifySans-VariableFont_wght.ttf')}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#140e20;color:#f3e9c6;font-family:'Pix',monospace;overflow:hidden}
+body{display:flex;align-items:center;justify-content:center;
+ background-image:radial-gradient(#2a1f45 1px,transparent 1px);background-size:16px 16px}
+.card{width:min(640px,90vw);padding:32px;background:#20163a;border:4px solid #f3c65a;
+ box-shadow:0 0 0 4px #140e20,0 0 0 8px #7a5cc8,10px 10px 0 8px rgba(0,0,0,.45);text-align:center;image-rendering:pixelated}
+h1{font-family:'P2P',monospace;font-size:18px;line-height:1.6;margin:18px 0 12px;color:#f3c65a}
+p{font-size:20px;line-height:1.4;margin:8px 0;color:#d9cdf5}
+.small{font-size:15px;color:#9a8cc0;word-break:break-all}
+button{font-family:'P2P',monospace;font-size:14px;margin-top:22px;padding:14px 22px;cursor:pointer;
+ color:#140e20;background:#f3c65a;border:4px solid #140e20;box-shadow:0 4px 0 #a8791f,0 0 0 4px #f3c65a;}
+button:hover{background:#ffd978}button:active{transform:translateY(4px);box-shadow:0 0 0 #a8791f,0 0 0 4px #f3c65a}
+button:disabled{opacity:.6;cursor:wait}
+label{display:block;margin-top:18px;font-family:'P2P',monospace;font-size:11px;color:#f3c65a}
+input{width:100%;margin-top:8px;padding:10px;border:0;background:#140e20;color:#f3e9c6;font:18px 'Pix',monospace;box-shadow:inset 0 0 0 3px #7a5cc8}
+.skull{width:96px;height:96px;image-rendering:pixelated;animation:b 1.6s steps(2) infinite}
+@keyframes b{50%{transform:translateY(-6px)}}
+</style></head><body>
+<div class="card">
+<svg class="skull" viewBox="0 0 16 16" shape-rendering="crispEdges">
+ <g fill="#f3e9c6"><rect x="4" y="2" width="8" height="1"/><rect x="3" y="3" width="10" height="7"/><rect x="4" y="10" width="8" height="3"/></g>
+ <g fill="#140e20"><rect x="5" y="5" width="2" height="2"/><rect x="9" y="5" width="2" height="2"/><rect x="7" y="8" width="2" height="1"/>
+ <rect x="5" y="11" width="1" height="2"/><rect x="7" y="11" width="1" height="2"/><rect x="9" y="11" width="1" height="2"/></g>
+</svg>
+<h1>Can't reach the Guild Hall</h1>
+<p>Check the address, and that the hall is awake.</p>
+<label for="hall">Hall address</label>
+<input id="hall" type="url" spellcheck="false" placeholder="https://guild-hall.example">
+<button id="save" type="button">SAVE ADDRESS</button>
+<p class="small" id="saveMsg"></p>
+<button id="retry">RETRY</button>
+<p class="small" id="tried"></p>
+<p class="small" id="auto">Put the address in hall-url.txt next to GuildHall.exe, or save it here. This window keeps your login.</p>
+</div>
+<script>
+ const q=new URLSearchParams(location.search).get('tried');
+ if(q)document.getElementById('tried').textContent='Tried: '+q;
+ const hall=document.getElementById('hall');
+ const saveMsg=document.getElementById('saveMsg');
+ if(window.guildHall&&window.guildHall.currentUrl) window.guildHall.currentUrl().then((u)=>{ if(u) hall.value=u; });
+ document.getElementById('save').addEventListener('click', async ()=>{
+  if(!window.guildHall||!window.guildHall.setUrl) return;
+  const r=await window.guildHall.setUrl(hall.value);
+  saveMsg.textContent=r&&r.ok?'Saved. Looking for the hall…':((r&&r.error)||'Could not save.');
+ });
+ const b=document.getElementById('retry');
+ b.addEventListener('click',()=>{b.disabled=true;b.textContent='SEARCHING...';
+  window.guildHall&&window.guildHall.retry();
+  setTimeout(()=>{b.disabled=false;b.textContent='RETRY'},7000)});
+</script>
+</body></html>

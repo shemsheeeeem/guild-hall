@@ -1,0 +1,16 @@
+{
+  "name": "guild-hall-desktop",
+  "version": "1.0.2",
+  "description": "Desktop window for the Guild Hall",
+  "main": "main.js",
+  "author": "Matthew Delman",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "pack:win": "electron-packager . GuildHall --platform=win32 --arch=x64 --out=pack-work --overwrite --icon=assets/icon.ico --prune=true --ignore=\"^/(pack-work|release-files|shots|node_modules|test-shot\\.js|assets/(make_icon\\.py|icon-preview\\.png))\" --win32metadata.CompanyName=\"Matthew Delman\" --win32metadata.FileDescription=\"Guild Hall\" --win32metadata.ProductName=\"Guild Hall\" --win32metadata.InternalName=\"GuildHall\""
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-packager": "^17.1.2"
+  }
+}

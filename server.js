@@ -9,6 +9,7 @@ const os = require('os');
 const { spawn, spawnSync } = require('child_process');
 const Sched = require('./lib/schedule');
 const Guard = require('./lib/guard');
+const Auth = require('./lib/auth');
 
 const PORT = Number(process.env.PORT) || 8787;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -26,6 +27,7 @@ const SCHEDULES_FILE = path.join(DATA, 'schedules.json');
 const LIMITS_FILE = path.join(DATA, 'limits.json');
 const USAGE_FILE = path.join(DATA, 'usage.json');
 const UPLOADS = path.join(DATA, 'quest-uploads');
+const SESSIONS_FILE = path.join(DATA, 'sessions.json');
 
 // Grok Bot webhook. The sender key is read from the environment at start-up only;
 // it is never written to disk, sent to the browser, or logged.
@@ -33,6 +35,10 @@ const WEBHOOK_URL = process.env.GUILD_HALL_WEBHOOK_URL || '';
 const WEBHOOK_KEY = process.env.GUILD_HALL_WEBHOOK_KEY || '';
 // GUILD_HALL_WEBHOOK_DRYRUN=1 (testing only): never touches the network; the payload is appended to data/webhook-dryrun.log instead.
 const WEBHOOK_DRYRUN = process.env.GUILD_HALL_WEBHOOK_DRYRUN === '1';
+// Optional gate for a public HTTPS tunnel. Empty means the hall stays open, as before.
+// The value is never written to disk, sent to the browser, or logged.
+const HALL_PASSWORD = process.env.GUILD_HALL_PASSWORD || '';
+const AUTH_ON = HALL_PASSWORD.length > 0;
 async function postWebhook(body) {
   if (WEBHOOK_DRYRUN) { fs.appendFileSync(DRYRUN_LOG, JSON.stringify(body) + '\n'); return { ok: true, status: 200, dryRun: true }; }
   if (!WEBHOOK_URL || !WEBHOOK_KEY) return { ok: false, error: 'webhook key not configured' };
@@ -48,30 +54,8 @@ async function postWebhook(body) {
     return { ok: false, error: e.name === 'TimeoutError' ? 'webhook timed out (8s)' : 'webhook request failed' };
   }
 }
-function isLoopback(req) {
-  const a = req.socket.remoteAddress || '';
-  return a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
-}
-function ipv4(addr) { return String(addr || '').replace(/^::ffff:/i, ''); }
-function isTailscaleAddr(addr) {
-  const raw = String(addr || '');
-  const ip = ipv4(raw);
-  const m = ip.match(/^100\.(\d+)\.(\d+)\.(\d+)$/);
-  if (m) { const a = Number(m[1]); return a >= 64 && a <= 127; } // 100.64.0.0/10
-  // Tailscale IPv6 is fd7a:115c:a1e0::/48
-  return /^fd7a:115c:a1e0:/i.test(raw) || /^fd7a:115c:a1e0:/i.test(ip);
-}
-function isTrustedClient(req) {
-  if (isLoopback(req) || isTailscaleAddr(req.socket.remoteAddress)) return true;
-  const probe = req.headers.origin || req.headers.referer || '';
-  if (!probe) return false;
-  try {
-    const h = new URL(probe, 'http://127.0.0.1').hostname;
-    if (h === 'localhost' || h === '127.0.0.1' || h === '::1') return true;
-    if (h.endsWith('.ts.net')) return true;
-    return isTailscaleAddr(h);
-  } catch { return false; }
-}
+function isLoopback(req) { return Auth.directLoopback(req); }
+function isTrustedClient(req) { return Auth.trustedClient(req); }
 
 const BOTS = ['eva', 'researchy', 'ghlie', 'emmie', 'webbie', 'pixie', 'mo', 'sunny', 'skillsmith', 'dreggbot', 'gemini', 'cursor', 'claude'];
 function builtinEngine(b) { return b === 'gemini' ? 'gemini' : b === 'claude' ? 'claude' : 'grokbot'; }
@@ -487,7 +471,7 @@ function resolveAttachments(raw) {
   return { list };
 }
 async function handleUpload(req, res) {
-  if (!isTrustedClient(req)) return send(res, 403, { ok: false, error: 'Uploads are only accepted from the Guild Hall network.' });
+  if (!isTrustedClient(req) && !hasSession(req)) return send(res, 403, { ok: false, error: 'Uploads are only accepted from the Guild Hall network.' });
   const ctype = String(req.headers['content-type'] || '');
   const m = /multipart\/form-data;\s*boundary=(?:"([^"]+)"|([^;]+))/i.exec(ctype);
   if (!m) return send(res, 400, { ok: false, error: 'Expected a multipart image upload.' });
@@ -512,7 +496,7 @@ async function handleUpload(req, res) {
   return send(res, 201, { ok: true, attachments });
 }
 function handleGetUpload(req, res, id) {
-  if (!isTrustedClient(req)) return send(res, 403, { ok: false, error: 'Forbidden' });
+  if (!isTrustedClient(req) && !hasSession(req)) return send(res, 403, { ok: false, error: 'Forbidden' });
   const meta = loadAttachment(id);
   if (!meta) return send(res, 404, { ok: false, error: 'No such picture' });
   const file = path.resolve(UPLOADS, meta.id + meta.ext);
@@ -1594,10 +1578,146 @@ function serveStatic(req, res, pathname) {
   });
 }
 
+const sessions = new Map();
+function loadSessions() {
+  try {
+    const j = JSON.parse(fs.readFileSync(SESSIONS_FILE, 'utf8'));
+    const now = Date.now();
+    for (const [token, row] of Object.entries((j && j.sessions) || {})) {
+      if (row && typeof row.exp === 'number' && row.exp > now && /^[a-f0-9]{64}$/.test(token)) sessions.set(token, row.exp);
+    }
+  } catch { /* no sessions yet */ }
+}
+function saveSessions() {
+  const obj = {};
+  for (const [token, exp] of sessions) obj[token] = { exp };
+  const tmp = SESSIONS_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ sessions: obj }), { mode: 0o600 });
+  fs.renameSync(tmp, SESSIONS_FILE);
+}
+function hasSession(req) {
+  if (!AUTH_ON) return false;
+  const token = Auth.readCookie(req, Auth.SESSION_COOKIE);
+  if (!/^[a-f0-9]{64}$/.test(token)) return false;
+  const exp = sessions.get(token);
+  if (!exp || exp <= Date.now()) {
+    if (sessions.delete(token)) saveSessions();
+    return false;
+  }
+  return true;
+}
+loadSessions();
+const loginThrottle = Auth.makeThrottle();
+const LOGIN_FONTS = new Set(['/fonts/pressstart2p-regular.ttf', '/fonts/pixelifysans-variablefont_wght.ttf']);
+function isLoginAsset(req, pathname) {
+  if (pathname === '/login' && (req.method === 'GET' || req.method === 'HEAD' || req.method === 'POST')) return true;
+  if (pathname === '/logout' && (req.method === 'GET' || req.method === 'HEAD')) return true;
+  if ((req.method === 'GET' || req.method === 'HEAD') && LOGIN_FONTS.has(String(pathname || '').toLowerCase())) return true;
+  return false;
+}
+function needsLogin(req, pathname) {
+  if (!AUTH_ON) return false;
+  if (isLoginAsset(req, pathname)) return false;
+  // The machine itself, with no tunnel headers, keeps working without a cookie.
+  if (isLoopback(req)) return false;
+  if (hasSession(req)) return false;
+  return true;
+}
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function loginPage(message, next) {
+  const err = message ? `<p class="err">${escapeHtml(message)}</p>` : '';
+  const nextVal = escapeHtml(Auth.safeNext(next));
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Guild Hall</title>
+<style>
+@font-face{font-family:'P2P';src:url('/fonts/PressStart2P-Regular.ttf') format('truetype')}
+@font-face{font-family:'Pix';src:url('/fonts/PixelifySans-VariableFont_wght.ttf') format('truetype')}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:#181425;color:#ead4aa;font:18px/1.45 Pix,sans-serif}
+body{display:grid;place-items:center;background-image:linear-gradient(#2a2340 1px,transparent 1px),linear-gradient(90deg,#2a2340 1px,transparent 1px);background-size:16px 16px}
+.card{width:min(440px,92vw);padding:28px 26px 24px;background:#262b44;color:#ead4aa;box-shadow:inset 0 0 0 4px #3a4466,0 0 0 4px #181425}
+h1{margin:0 0 8px;font:13px/1.6 P2P,monospace;color:#fee761;text-shadow:2px 2px 0 #a22633}
+p{margin:8px 0;color:#c0cbdc}
+.crest{width:30px;height:34px;background:#a22633;box-shadow:inset 0 0 0 3px #feae34;clip-path:polygon(0 0,100% 0,100% 60%,50% 100%,0 60%);margin-bottom:16px}
+label{display:block;margin:16px 0 6px;font:11px P2P,monospace;color:#feae34}
+input{width:100%;padding:12px;border:0;background:#181425;color:#c0cbdc;box-shadow:inset 0 0 0 2px #3a4466;font:18px Pix,sans-serif}
+button{margin-top:18px;padding:12px 16px;border:0;cursor:pointer;background:#fee761;color:#181425;font:11px P2P,monospace;box-shadow:inset 0 0 0 3px #181425}
+button:hover{background:#feae34}
+.err{color:#e43b44}
+</style></head><body>
+<form class="card" method="post" action="/login">
+  <div class="crest" aria-hidden="true"></div>
+  <h1>The Guild Hall</h1>
+  <p>The door is barred. Speak the password.</p>
+  ${err}
+  <input type="hidden" name="next" value="${nextVal}">
+  <label for="password">Password</label>
+  <input id="password" name="password" type="password" autocomplete="current-password" autofocus required>
+  <button type="submit">Enter</button>
+</form>
+</body></html>`;
+}
+function handleLoginGet(req, res, url) {
+  if (!AUTH_ON) { res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' }); return res.end(); }
+  if (hasSession(req)) { res.writeHead(302, { Location: Auth.safeNext(url.searchParams.get('next')), 'Cache-Control': 'no-store' }); return res.end(); }
+  return send(res, 200, loginPage('', url.searchParams.get('next')), 'text/html; charset=utf-8');
+}
+async function handleLogin(req, res, url) {
+  if (!AUTH_ON) { res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' }); return res.end(); }
+  let body = '';
+  try { body = await readBody(req); } catch { return send(res, 400, 'Bad request', 'text/plain; charset=utf-8'); }
+  let password = '';
+  let next = url.searchParams.get('next') || '/';
+  const ctype = String(req.headers['content-type'] || '');
+  if (ctype.includes('application/json')) {
+    try { const j = JSON.parse(body || '{}'); password = j && j.password != null ? String(j.password) : ''; if (j && j.next) next = String(j.next); }
+    catch { password = ''; }
+  } else {
+    const form = new URLSearchParams(body);
+    password = form.get('password') || '';
+    if (form.get('next')) next = form.get('next');
+  }
+  const ip = Auth.clientIp(req);
+  const now = Date.now();
+  if (loginThrottle.limited(ip, now)) return send(res, 429, loginPage('Too many tries. Wait 15 minutes.', next), 'text/html; charset=utf-8');
+  if (!Auth.passwordsMatch(password, HALL_PASSWORD)) {
+    loginThrottle.fail(ip, now);
+    return send(res, 401, loginPage('That password is not right.', next), 'text/html; charset=utf-8');
+  }
+  const token = Auth.newSessionToken();
+  sessions.set(token, now + Auth.SESSION_MS);
+  saveSessions();
+  res.writeHead(303, { Location: Auth.safeNext(next), 'Set-Cookie': Auth.sessionCookie(token, Auth.cookieSecure(req)), 'Cache-Control': 'no-store' });
+  res.end();
+}
+function handleLogout(req, res) {
+  const token = Auth.readCookie(req, Auth.SESSION_COOKIE);
+  if (token && sessions.delete(token)) saveSessions();
+  res.writeHead(303, { Location: AUTH_ON ? '/login' : '/', 'Set-Cookie': Auth.clearCookie(Auth.cookieSecure(req)), 'Cache-Control': 'no-store' });
+  res.end();
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
-    if (url.pathname === '/api/state' && req.method === 'GET') return send(res, 200, readState());
+    if (url.pathname === '/login' && (req.method === 'GET' || req.method === 'HEAD')) return handleLoginGet(req, res, url);
+    if (url.pathname === '/login' && req.method === 'POST') return await handleLogin(req, res, url);
+    if (url.pathname === '/logout' && (req.method === 'GET' || req.method === 'HEAD')) return handleLogout(req, res);
+    if (needsLogin(req, url.pathname)) {
+      if ((req.method === 'GET' || req.method === 'HEAD') && !url.pathname.startsWith('/api/')) {
+        res.writeHead(302, { Location: '/login?next=' + encodeURIComponent(Auth.safeNext(url.pathname + url.search)), 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      return send(res, 401, { ok: false, error: 'Login required' });
+    }
+    if (url.pathname === '/api/state' && req.method === 'GET') {
+      const body = readState();
+      if (AUTH_ON) body.authRequired = true;
+      return send(res, 200, body);
+    }
     if (url.pathname === '/api/quests' && req.method === 'GET') {
       const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit')) || 20));
       return send(res, 200, { quests: readQuests(limit, url.searchParams.get('bot')) });
@@ -1782,7 +1902,7 @@ function listenHosts() {
 }
 function startListening() {
   const hosts = listenHosts();
-  const extra = `webhook key ${WEBHOOK_KEY ? 'loaded' : 'MISSING'}, gemini key ${GEMINI_KEY ? 'loaded' : 'MISSING'}, claude ${isClaudeSignedIn() ? 'signed in' : 'not signed in'}`;
+  const extra = `webhook key ${WEBHOOK_KEY ? 'loaded' : 'MISSING'}, gemini key ${GEMINI_KEY ? 'loaded' : 'MISSING'}, claude ${isClaudeSignedIn() ? 'signed in' : 'not signed in'}, login ${AUTH_ON ? 'on' : 'off'}`;
   hosts.forEach((host, i) => {
     const s = i === 0 ? server : http.createServer(server.listeners('request')[0]);
     const opts = { port: PORT, host };

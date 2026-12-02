@@ -356,6 +356,8 @@ select { font: 15px var(--pix); color: var(--sand); background: var(--ink); bord
 .chatter-btn:hover { box-shadow: inset 0 0 0 2px var(--amber); }
 .chatter-btn[aria-pressed="false"] { color: var(--steel); }
 .chatter-short { display: none; }
+.logout-link { height: 28px; padding: 0 8px; display: inline-flex; align-items: center; text-decoration: none; background: var(--ink); box-shadow: inset 0 0 0 2px var(--navy); color: var(--sand); font: 10px var(--pixel); white-space: nowrap; }
+.logout-link:hover { box-shadow: inset 0 0 0 2px var(--amber); color: var(--yellow); }
 @media (max-width: 760px) { .chatter-long { display: none; } .chatter-short { display: inline; } }
 .mute { width: 32px; height: 28px; padding: 0; border: 0; cursor: pointer; background: var(--ink); box-shadow: inset 0 0 0 2px var(--navy); color: var(--yellow); display: grid; place-items: center; }
 .mute:hover { box-shadow: inset 0 0 0 2px var(--amber); }
