@@ -6,9 +6,9 @@ ctx.imageSmoothingEnabled = false;
 
 const BG = buildBackground();
 const PROPS = buildProps();
-const BOARD_SPOT = { x: 310, y: 78 };
-const TORCHES = [{ x: 54, y: 30 }, { x: 124, y: 30 }, { x: 240, y: 30 }, { x: 270, y: 30 }];
-const STATUS_INFO = { Idle: { c: 'idle', t: 'Idle' }, Working: { c: 'working', t: 'Working' }, 'On Quest': { c: 'quest', t: 'On Quest' }, Done: { c: 'done', t: 'Done' }, Error: { c: 'error', t: 'Error' }, 'Being summoned': { c: 'summon', t: 'Being summoned' } };
+const BOARD_SPOT = { x: 422, y: 112 };
+const TORCHES = [{ x: 70, y: 36 }, { x: 160, y: 36 }, { x: 250, y: 36 }, { x: 340, y: 36 }, { x: 490, y: 36 }];
+const STATUS_INFO = { Idle: { c: 'idle', t: 'Idle' }, Working: { c: 'working', t: 'Working' }, 'On Quest': { c: 'quest', t: 'On Quest' }, Done: { c: 'done', t: 'Done' }, Error: { c: 'error', t: 'Error' }, 'Being summoned': { c: 'summon', t: 'Being summoned' }, Question: { c: 'ask', t: 'Needs your answer' } };
 
 let state = { bots: {} };
 let quests = [];
@@ -67,7 +67,23 @@ function applyRecruits(list) {
 
 async function refresh() {
   try {
-    const [s, q, rc] = await Promise.all([fetch('/api/state').then((r) => r.json()), fetch('/api/quests?limit=300').then((r) => r.json()), fetch('/api/recruits').then((r) => r.json()).catch(() => null)]);
+    const stateRes = await fetch('/api/state');
+    if (stateRes.status === 401) { location.href = '/login'; return; }
+    const s = await stateRes.json();
+    const logoutLink = document.getElementById('logoutLink');
+    if (logoutLink) logoutLink.hidden = !s.authRequired;
+    const passBtn = document.getElementById('passBtn');
+    if (passBtn) passBtn.hidden = !s.authRequired;
+    const [q, rc, sch, usage, memory] = await Promise.all([
+      fetch('/api/quests?limit=300').then((r) => r.json()),
+      fetch('/api/recruits').then((r) => r.json()).catch(() => null),
+      fetch('/api/schedules').then((r) => r.json()).catch(() => null),
+      fetch('/api/usage').then((r) => r.json()).catch(() => null),
+      fetch('/api/memory').then((r) => r.json()).catch(() => null),
+    ]);
+    if (sch && Array.isArray(sch.schedules)) window.scheduleList = sch.schedules;
+    if (usage && usage.engines) window.usage = usage;
+    if (memory && memory.guild) window.memoryBook = memory;
     if (rc && Array.isArray(rc.recruits)) applyRecruits(rc.recruits);
     state = s;
     if (s && s.names) applyNames(s.names);
@@ -103,39 +119,171 @@ function applyNames(map) {
 
 // ── simulation ───────────────────────────────────────────────────────────────
 let last = performance.now(), T = 0, lastSwing = 0;
+let hallChatter = localStorage.getItem('gh-chatter') !== '0';
+let nextChatAt = 15;
+const hallChats = [];
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+let reducedMotion = motionQuery.matches;
+if (motionQuery.addEventListener) motionQuery.addEventListener('change', () => { reducedMotion = motionQuery.matches; });
+function propBoxes() {
+  return PROPS.map((p) => ({ x: p.x, y: p.y + Math.max(0, p.spr.height - 14), w: p.spr.width, h: 14 }));
+}
+function floorBoxes(except) {
+  const skip = new Set(except || []);
+  const people = chars.filter((c) => !skip.has(c.id)).map((c) => ({ x: c.px - 16, y: c.py - 30, w: 32, h: 34 }));
+  return propBoxes().concat(people);
+}
+function stepPath(c, dt) {
+  if (!c.path || !c.path.length) return;
+  const tgt = c.path[0];
+  const dx = tgt.x - c.px, dy = tgt.y - c.py, d = Math.hypot(dx, dy), sp = 26 * dt;
+  if (Math.abs(dx) > 0.5) c.flip = dx < 0;
+  if (d <= sp) { c.px = tgt.x; c.py = tgt.y; c.path.shift(); }
+  else { c.px += (dx / d) * sp; c.py += (dy / d) * sp; }
+}
+function faceEach(a, b) {
+  if (!a || !b) return;
+  a.flip = b.px < a.px;
+  b.flip = a.px < b.px;
+}
+function sendHome(c) {
+  if (!c) return;
+  c.chatLine = null;
+  if (reducedMotion || Math.hypot(c.px - c.x, c.py - c.y) < 3) {
+    c.px = c.x; c.py = c.y; c.path = []; c.mode = 'home'; c.flip = false;
+    return;
+  }
+  c.mode = 'chatBack';
+  c.path = HallChatter.routeTo({ x: c.px, y: c.py }, { x: c.x, y: c.y }, floorBoxes([c.id]));
+}
+function showChatLine(chat) {
+  const line = chat.lines[chat.index];
+  const a = byId[chat.a], b = byId[chat.b];
+  if (a) a.chatLine = null;
+  if (b) b.chatLine = null;
+  const who = line && byId[line.id];
+  if (who) who.chatLine = line;
+  if (line && line.emote === 'spark' && a && b) {
+    for (let i = 0; i < 8; i++) particles.push({ k: 'sparkle', x: (a.px + b.px) / 2, y: (a.py + b.py) / 2 - 20, vx: (Math.random() - 0.5) * 16, vy: -12, life: 0.6 });
+  }
+}
+function startChat(idA, idB) {
+  const a = byId[idA], b = byId[idB];
+  if (!a || !b) return;
+  const blocks = floorBoxes([a.id, b.id]);
+  const crowd = chars.filter((c) => c.id !== a.id && c.id !== b.id).map((c) => ({ x: c.px, y: c.py }));
+  const tags = chars.filter((c) => c.id !== a.id).map(nameTagRect);
+  const goal = HallChatter.meetPoint(a, b, blocks, crowd, tags);
+  a.mode = 'chatGo';
+  a.path = HallChatter.routeTo({ x: a.px, y: a.py }, goal, blocks);
+  b.mode = 'chatWait';
+  b.path = [];
+  hallChats.push({ a: idA, b: idB, phase: 'go', lines: HallChatter.scriptFor(a, b, Math.random), index: 0, until: 0 });
+}
+function endChat(chat, home) {
+  chat.done = true;
+  const a = byId[chat.a], b = byId[chat.b];
+  if (a) a.chatLine = null;
+  if (b) b.chatLine = null;
+  if (home) { sendHome(a); sendHome(b); }
+}
+function tickChatter(dt) {
+  if (FROZEN) return;
+  if (reducedMotion) {
+    for (const c of chars) {
+      if (c.mode === 'chatGo' || c.mode === 'chatBack' || c.mode === 'chatTalk' || c.mode === 'chatWait') sendHome(c);
+    }
+    hallChats.length = 0;
+  } else {
+  for (const chat of hallChats) {
+    const a = byId[chat.a], b = byId[chat.b];
+    const ok = a && b && statusOf(a.id) === 'Idle' && statusOf(b.id) === 'Idle';
+    if (!hallChatter || !ok) endChat(chat, true);
+  }
+  for (let i = hallChats.length - 1; i >= 0; i--) if (hallChats[i].done) hallChats.splice(i, 1);
+  for (const chat of hallChats) {
+    if (chat.phase !== 'talk' || T < chat.until) continue;
+    chat.index += 1;
+    if (chat.index >= chat.lines.length) {
+      chat.phase = 'back';
+      endChat(chat, true);
+    } else {
+      showChatLine(chat);
+      chat.until = T + 1.7;
+    }
+  }
+  for (let i = hallChats.length - 1; i >= 0; i--) if (hallChats[i].done) hallChats.splice(i, 1);
+  }
+  if (!hallChatter || T < nextChatAt) return;
+  nextChatAt = T + 15 + Math.random() * 25;
+  if (reducedMotion) {
+    const idle = chars.filter((c) => statusOf(c.id) === 'Idle' && c.mode === 'home');
+    if (!idle.length) return;
+    const c = idle[Math.floor(Math.random() * idle.length)];
+    c.chatLine = { id: c.id, emote: HallChatter.EMOTES[Math.floor(Math.random() * HallChatter.EMOTES.length)] };
+    c.emoteUntil = T + 1.6;
+    return;
+  }
+  if (hallChats.length >= 2) return;
+  const busy = new Set(hallChats.flatMap((chat) => [chat.a, chat.b]));
+  const pair = HallChatter.pickPair(chars.map((c) => ({
+    id: c.id,
+    idle: statusOf(c.id) === 'Idle' && c.mode === 'home' && !busy.has(c.id),
+  })), Math.random);
+  if (pair) startChat(pair[0], pair[1]);
+}
 function update(dt) {
   T += dt;
+  tickChatter(dt);
   for (const c of chars) {
     if (T > c.blinkAt) { c.blinkUntil = T + 0.13; c.blinkAt = T + 2.5 + Math.random() * 3.5; }
+    if (c.emoteUntil && (T > c.emoteUntil || statusOf(c.id) !== 'Idle')) { c.emoteUntil = 0; if (c.mode === 'home') c.chatLine = null; }
+    if (c.mode === 'chatGo' || c.mode === 'chatBack') {
+      stepPath(c, dt);
+      if (!c.path || !c.path.length) {
+        if (c.mode === 'chatGo') {
+          const chat = hallChats.find((row) => row.a === c.id && row.phase === 'go');
+          if (chat) {
+            chat.phase = 'talk';
+            byId[chat.a].mode = 'chatTalk';
+            byId[chat.b].mode = 'chatTalk';
+            faceEach(byId[chat.a], byId[chat.b]);
+            showChatLine(chat);
+            chat.until = T + 1.7;
+          } else c.mode = 'home';
+        } else { c.mode = 'home'; c.flip = false; c.chatLine = null; }
+      }
+      continue;
+    }
+    if (c.mode === 'chatTalk' || c.mode === 'chatWait') {
+      const chat = hallChats.find((row) => row.a === c.id || row.b === c.id);
+      if (chat) faceEach(byId[chat.a], byId[chat.b]);
+      continue;
+    }
     if (c.id === 'eva' || FROZEN) continue;
-    const LANE = 114, spot = { x: BOARD_SPOT.x + ((c.phase * 7) % 12) - 6, y: BOARD_SPOT.y };
+    const LANE = 148, spot = { x: BOARD_SPOT.x + ((c.phase * 7) % 12) - 6, y: BOARD_SPOT.y };
     if (c.mode === 'home' && T > c.nextWalk && !chars.some((o) => o !== c && o.mode !== 'home')) {
-      c.mode = 'toBoard'; c.path = [{ x: c.x, y: LANE }, { x: 300, y: LANE }, spot];
+      c.mode = 'toBoard'; c.path = [{ x: c.x, y: LANE }, { x: BOARD_SPOT.x, y: LANE }, spot];
     }
     if (c.mode === 'toBoard' || c.mode === 'toHome') {
-      const tgt = c.path[0];
-      const dx = tgt.x - c.px, dy = tgt.y - c.py, d = Math.hypot(dx, dy), sp = 26 * dt;
-      if (Math.abs(dx) > 0.5) c.flip = dx < 0;
-      if (d <= sp) {
-        c.px = tgt.x; c.py = tgt.y; c.path.shift();
-        if (!c.path.length) {
-          if (c.mode === 'toBoard') { c.mode = 'reading'; c.wait = 2.8; }
-          else { c.mode = 'home'; c.flip = false; c.nextWalk = T + 20 + Math.random() * 25; }
-        }
-      } else { c.px += (dx / d) * sp; c.py += (dy / d) * sp; }
+      stepPath(c, dt);
+      if (!c.path.length) {
+        if (c.mode === 'toBoard') { c.mode = 'reading'; c.wait = 2.8; }
+        else { c.mode = 'home'; c.flip = false; c.nextWalk = T + 20 + Math.random() * 25; }
+      }
     } else if (c.mode === 'reading') {
       c.flip = false; c.wait -= dt;
-      if (c.wait <= 0) { c.mode = 'toHome'; c.path = [{ x: 300, y: LANE }, { x: c.x, y: LANE }, { x: c.x, y: c.y }]; }
+      if (c.wait <= 0) { c.mode = 'toHome'; c.path = [{ x: BOARD_SPOT.x, y: LANE }, { x: c.x, y: LANE }, { x: c.x, y: c.y }]; }
     }
   }
   // skillsmith hammer + sparks
   const swing = Math.floor(T * 1.6) % 2;
-  if (lastSwing === 1 && swing === 0 && byId.skillsmith.mode === 'home') for (let i = 0; i < 7; i++) particles.push({ k: 'spark', x: 56, y: 185, vx: (Math.random() - 0.6) * 40, vy: -20 - Math.random() * 30, life: 0.5 + Math.random() * 0.3 });
+  if (lastSwing === 1 && swing === 0 && byId.skillsmith.mode === 'home') for (let i = 0; i < 7; i++) particles.push({ k: 'spark', x: byId.skillsmith.x - 16, y: byId.skillsmith.y - 18, vx: (Math.random() - 0.6) * 40, vy: -20 - Math.random() * 30, life: 0.5 + Math.random() * 0.3 });
   lastSwing = swing;
-  if (Math.random() < dt * 3) particles.push({ k: 'bubble', x: 346 + Math.random() * 18, y: 186, vx: 0, vy: -8 - Math.random() * 6, life: 1 + Math.random() });
-  if (Math.random() < dt * 2.5) particles.push({ k: 'sparkle', x: 296 + Math.random() * 30, y: 132 + Math.random() * 24, vx: 0, vy: -4, life: 0.7 });
-  if (Math.random() < dt * 1.2) particles.push({ k: 'steam', x: 103, y: 138, vx: 2, vy: -6, life: 1.6 });
-  if (Math.random() < dt * 1.5) particles.push({ k: 'holy', x: 322 + Math.random() * 16, y: 92, vx: 0, vy: -6, life: 1.2 });
+  if (Math.random() < dt * 3) particles.push({ k: 'bubble', x: 468 + Math.random() * 18, y: 210, vx: 0, vy: -8 - Math.random() * 6, life: 1 + Math.random() });
+  if (Math.random() < dt * 2.5) particles.push({ k: 'sparkle', x: 340 + Math.random() * 30, y: 150 + Math.random() * 24, vx: 0, vy: -4, life: 0.7 });
+  if (Math.random() < dt * 1.2) particles.push({ k: 'steam', x: 40, y: 112, vx: 2, vy: -6, life: 1.6 });
+  if (Math.random() < dt * 1.5) particles.push({ k: 'holy', x: byId.sunny.x - 8 + Math.random() * 16, y: byId.sunny.y - 34, vx: 0, vy: -6, life: 1.2 });
   for (const p of particles) { p.x += p.vx * dt; p.y += p.vy * dt; if (p.k === 'spark') p.vy += 90 * dt; p.life -= dt; }
   for (let i = particles.length - 1; i >= 0; i--) if (particles[i].life <= 0) particles.splice(i, 1);
   for (const m of motes) { m.v += dt * 0.02 * m.s; m.u += Math.sin(T * 0.7 + m.v * 9) * dt * 0.01; if (m.v > 1) m.v -= 1; }
@@ -143,7 +291,7 @@ function update(dt) {
 
 // ── drawing ──────────────────────────────────────────────────────────────────
 function frameFor(c) {
-  const walking = c.mode === 'toBoard' || c.mode === 'toHome';
+  const walking = c.mode === 'toBoard' || c.mode === 'toHome' || c.mode === 'chatGo' || c.mode === 'chatBack';
   return {
     bob: walking ? (Math.floor(T * 8) % 2) : (Math.sin(T * 2.4 + c.phase) > 0.35 ? 1 : 0),
     blink: T < c.blinkUntil,
@@ -265,9 +413,9 @@ function drawParticles() {
 }
 function drawSunbeams() {
   ctx.fillStyle = 'rgba(254,231,97,0.10)';
-  for (const wx of [64, 354]) for (let y = 14; y < 150; y++) { const sh = Math.round((y - 14) * -0.45); const w = 18 + Math.round((y - 14) * 0.08); ctx.fillRect(wx + sh, y, w, 1); }
+  for (const wx of [35, 481]) for (let y = 20; y < 190; y++) { const sh = Math.round((y - 20) * -0.45); const w = 18 + Math.round((y - 20) * 0.08); ctx.fillRect(wx + sh, y, w, 1); }
   for (const m of motes) {
-    const wx = m.b ? 354 : 64, y = 20 + m.v * 120, x = wx + (y - 14) * -0.45 + m.u * 20;
+    const wx = m.b ? 481 : 35, y = 28 + m.v * 150, x = wx + (y - 20) * -0.45 + m.u * 20;
     ctx.globalAlpha = 0.5 + 0.5 * Math.sin(T * 2 + m.u * 9); rect(ctx, Math.round(x), Math.round(y), 1, 1, P.yellow); ctx.globalAlpha = 1;
   }
 }
@@ -283,6 +431,16 @@ function drawSummonCircle(c) {
   ctx.globalAlpha = 0.6; ellipse(ctx, c.px, c.py, 9, 3, P.mauve); ctx.globalAlpha = 1;
   for (let i = 0; i < 4; i++) { const a = T * 2.2 + i * 1.57, sx = Math.round(c.px + Math.cos(a) * 11), sy = Math.round(c.py - 2 + Math.sin(a) * 3.5 - ((T * 9 + i * 7) % 16)); rect(ctx, sx, sy, 1, 1, i % 2 ? P.pink : P.yellow); }
 }
+function doneCheckAlpha(id) {
+  const b = state.bots && state.bots[id];
+  if (!b || b.status !== 'Done') return 0;
+  const at = Date.parse(b.updated || '');
+  if (!Number.isFinite(at)) return 1;
+  const age = Date.now() - at;
+  if (age >= 5000) return 0;
+  if (age > 4200) return (5000 - age) / 800;
+  return 1;
+}
 function drawTagAndBubble(c) {
   const hatExtra = c.look.hat === 'wizard' ? 6 : 0;
   const nm = (c.tag || c.name).toUpperCase();
@@ -295,14 +453,23 @@ function drawTagAndBubble(c) {
   if (st === 'On Quest') {
     rect(ctx, bx - 1, by, 11, 10, P.night); rect(ctx, bx, by + 1, 9, 8, P.amber); rect(ctx, bx, by + 1, 9, 1, P.yellow);
     rect(ctx, bx + 4, by + 2, 1, 4, P.crimson); rect(ctx, bx + 4, by + 7, 1, 1, P.crimson); rect(ctx, bx + 3, by + 10, 3, 1, P.night); rect(ctx, bx + 4, by + 11, 1, 1, P.night);
+  } else if (st === 'Question') {
+    rect(ctx, bx - 2, by, 13, 11, P.night); rect(ctx, bx - 1, by + 1, 11, 9, P.yellow); rect(ctx, bx - 1, by + 1, 11, 1, P.amber);
+    drawText(ctx, '?', bx + 4, by + 3, P.night);
+    rect(ctx, bx + 3, by + 10, 3, 1, P.night); rect(ctx, bx + 4, by + 11, 1, 1, P.night);
   } else if (st === 'Working') {
     // speech bubble with bouncing "…" dots
     rect(ctx, bx - 4, by + 1, 17, 10, P.night); rect(ctx, bx - 3, by + 2, 15, 8, P.white); rect(ctx, bx - 3, by + 9, 15, 1, P.silver);
     rect(ctx, bx + 1, by + 11, 3, 1, P.night); rect(ctx, bx + 2, by + 11, 1, 1, P.white); rect(ctx, bx + 2, by + 12, 1, 1, P.night);
     for (let i = 0; i < 3; i++) { const up = Math.floor(T * 6 + c.phase) % 3 === i ? 1 : 0; rect(ctx, bx - 1 + i * 4, by + 5 - up, 2, 2, P.navy); }
   } else if (st === 'Done') {
-    rect(ctx, bx - 1, by + 1, 11, 9, P.night); rect(ctx, bx, by + 2, 9, 7, P.green); rect(ctx, bx, by + 2, 9, 1, P.yellow);
-    rect(ctx, bx + 2, by + 5, 1, 1, P.white); rect(ctx, bx + 3, by + 6, 1, 1, P.white); rect(ctx, bx + 4, by + 5, 1, 1, P.white); rect(ctx, bx + 5, by + 4, 1, 1, P.white); rect(ctx, bx + 6, by + 3, 1, 1, P.white);
+    const fade = doneCheckAlpha(c.id);
+    if (fade > 0) {
+      ctx.globalAlpha = fade;
+      rect(ctx, bx - 1, by + 1, 11, 9, P.night); rect(ctx, bx, by + 2, 9, 7, P.green); rect(ctx, bx, by + 2, 9, 1, P.yellow);
+      rect(ctx, bx + 2, by + 5, 1, 1, P.white); rect(ctx, bx + 3, by + 6, 1, 1, P.white); rect(ctx, bx + 4, by + 5, 1, 1, P.white); rect(ctx, bx + 5, by + 4, 1, 1, P.white); rect(ctx, bx + 6, by + 3, 1, 1, P.white);
+      ctx.globalAlpha = 1;
+    }
   }
   if (st === 'Being summoned') {
     rect(ctx, bx - 4, by + 1, 17, 10, P.night); rect(ctx, bx - 3, by + 2, 15, 8, P.violet); rect(ctx, bx - 3, by + 2, 15, 1, P.mauve);
@@ -320,7 +487,7 @@ function render() {
   drawTorches();
   drawBoardNotes();
   drawRuneCircle();
-  const cat = catFrames()[Math.sin(T * 1.5) > 0 ? 1 : 0]; blit(ctx, cat, 150, 167);
+  const cat = catFrames()[Math.sin(T * 1.5) > 0 ? 1 : 0]; blit(ctx, cat, 250, 236);
   const ents = [];
   for (const p of PROPS) ents.push({ y: p.sortY, draw: () => { blit(ctx, p.spr, p.x, p.y); drawPropFx(p); } });
   for (const c of chars) ents.push({ y: c.py, draw: () => {
@@ -338,6 +505,55 @@ function render() {
   drawSunbeams();
   drawLighting();
   for (const c of [...chars].sort((a, b) => a.py - b.py)) drawTagAndBubble(c);
+  const chatBoxes = chars.map(nameTagRect);
+  for (const c of [...chars].sort((a, b) => a.py - b.py)) if (c.chatLine) drawChatMark(c, chatBoxes);
+}
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+function nameTagRect(c) {
+  const nm = (c.tag || c.name || '').toUpperCase();
+  const tw = textW(nm);
+  return { x: Math.round(c.px - tw / 2) - 2, y: Math.round(c.py - 31 + (c.tagDy || 0)) - 2, w: tw + 6, h: 12 };
+}
+function liftClear(box, blocked) {
+  const x0 = box.x;
+  for (let n = 0; n < 8; n++) {
+    const clear = box.y > 84 && !blocked.some((t) => rectsOverlap(box, t));
+    if (clear) break;
+    if (box.y - 12 > 84) box.y -= 12;
+    else box.x = x0 + (n % 2 ? 16 : -16) * Math.ceil(n / 2);
+  }
+  blocked.push({ x: box.x, y: box.y, w: box.w, h: box.h });
+  return box;
+}
+function drawChatMark(c, blocked) {
+  const line = c.chatLine;
+  if (!line) return;
+  if (line.emote) { drawEmote(c, line.emote, blocked); return; }
+  const text = String(line.text || '').toUpperCase();
+  const tw = textW(text), w = tw + 8, h = 11;
+  const box = liftClear({ x: Math.round(c.px - w / 2), y: Math.round(c.py - 54), w, h }, blocked);
+  const x = box.x, y = box.y;
+  rect(ctx, x - 1, y - 1, w + 2, h + 2, P.night);
+  rect(ctx, x, y, w, h, P.sand);
+  rect(ctx, x, y, w, 1, P.white);
+  drawText(ctx, text, x + 4, y + 3, P.plum);
+  rect(ctx, Math.round(c.px) - 1, y + h, 3, 1, P.night);
+}
+function drawEmote(c, kind, blocked) {
+  const box = liftClear({ x: Math.round(c.px - 6), y: Math.round(c.py - 52), w: 14, h: 12 }, blocked);
+  const x = box.x + 2, y = box.y + 2;
+  if (kind === 'heart') {
+    rect(ctx, x + 1, y, 2, 2, P.hot); rect(ctx, x + 4, y, 2, 2, P.hot);
+    rect(ctx, x, y + 1, 7, 2, P.hot); rect(ctx, x + 1, y + 3, 5, 2, P.crimson); rect(ctx, x + 2, y + 5, 3, 1, P.crimson); rect(ctx, x + 3, y + 6, 1, 1, P.crimson);
+  } else if (kind === 'bang') drawText(ctx, '!', x + 2, y, P.yellow);
+  else if (kind === 'ask') drawText(ctx, '?', x + 1, y, P.cyan);
+  else if (kind === 'note') {
+    rect(ctx, x + 3, y, 1, 6, P.night); rect(ctx, x + 3, y, 5, 1, P.night); rect(ctx, x + 1, y + 5, 3, 2, P.amber); rect(ctx, x + 7, y, 1, 2, P.night);
+  } else {
+    rect(ctx, x + 3, y, 1, 7, P.yellow); rect(ctx, x, y + 3, 7, 1, P.yellow); rect(ctx, x + 3, y + 3, 1, 1, P.white);
+  }
 }
 function loop(now) {
   const dt = Math.max(0, Math.min(0.05, (now - last) / 1000)); last = now;
@@ -418,11 +634,25 @@ function closePanel() { selected = null; panel.classList.remove('open'); }
 $('closeBtn').addEventListener('click', closePanel);
 if ($('logBtn')) $('logBtn').addEventListener('click', openLog);
 
+function panelDuty(c) {
+  if (!c || (!c.mainRole && !c.shouldDo)) return (c && c.role) || '';
+  const duty = String(c.shouldDo || '').trim();
+  const brief = duty.length > 180 ? duty.slice(0, 177).trimEnd() + '…' : duty;
+  if (c.mainRole && brief) return `${c.mainRole}. ${brief}`;
+  return c.mainRole || brief;
+}
 function renderPanel(fresh) {
   if (panel.dataset.mode !== 'bot' || !selected) return;
   const c = byId[selected], st = statusOf(c.id), info = STATUS_INFO[st] || STATUS_INFO.Idle, bs = state.bots[c.id] || {};
   $('botView').hidden = false; $('logView').hidden = true;
-  $('pName').textContent = c.name; $('pClass').textContent = c.cls; $('pRole').textContent = c.role;
+  $('pName').textContent = c.name; $('pClass').textContent = c.cls;
+  $('pRole').textContent = panelDuty(c);
+  const book = window.memoryBook;
+  const remembered = book && (book.adventurers || []).find((a) => a.id === c.id);
+  const mem = remembered && remembered.content ? remembered.content.trim() : '';
+  $('pMemory').textContent = mem ? (mem.length > 180 ? mem.slice(0, 177).trimEnd() + '…' : mem) : 'No notes yet.';
+  const receive = $('pReceive');
+  if (receive && document.activeElement !== receive) receive.checked = !remembered || remembered.canReceiveHandoffs !== false;
   const eng = $('pEngine'); eng.textContent = 'Engine: ' + ({ gemini: 'Gemini', cursor: 'Cursor', claude: 'Claude' }[c.engine] || 'Grok Bot'); eng.className = 'engine ' + c.engine;
   $('dismissWrap').hidden = !c.recruit; $('dismissBtn').dataset.id = c.id;
   $('renameBtn').dataset.id = c.id;
@@ -484,7 +714,9 @@ $('questForm').addEventListener('submit', async (e) => {
     state = j.state; quests.unshift(j.quest);
     $('questInput').value = '';
     if (panelAttach) panelAttach.clear();
-    if (j.delivered === false) { $('questMsg').textContent = j.error || 'Not delivered to Grok Bot.'; $('questMsg').classList.add('err'); }
+    if (j.held) { $('questMsg').textContent = (j.quest && j.quest.question && j.quest.question.text) || (j.quest && j.quest.holdReason) || 'Held.'; $('questMsg').classList.remove('err'); }
+    else if (j.queued) { $('questMsg').textContent = 'Queued. It starts when they are free.'; $('questMsg').classList.remove('err'); }
+    else if (j.delivered === false) { $('questMsg').textContent = j.error || 'Not delivered to Grok Bot.'; $('questMsg').classList.add('err'); }
     else { $('questMsg').textContent = j.engine === 'gemini' ? 'Gemini is reading the stars… the answer will appear below.' : j.engine === 'claude' ? 'Claude is opening the archives… the answer will appear below.' : 'Quest sent to ' + byId[selected].name + '!'; $('questMsg').classList.remove('err'); }
     if (window.onGuildData) window.onGuildData();
     const c = byId[selected]; for (let i = 0; i < 14; i++) particles.push({ k: 'sparkle', x: c.px + (Math.random() - 0.5) * 18, y: c.py - 10 - Math.random() * 20, vx: 0, vy: -10, life: 0.9 });
@@ -496,5 +728,60 @@ $('questForm').addEventListener('submit', async (e) => {
 resize();
 refresh(); setInterval(refresh, 4000);
 requestAnimationFrame(loop);
+if ($('pReceive')) $('pReceive').addEventListener('change', async () => {
+  if (!selected) return;
+  await fetch('/api/limits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ receive: { [selected]: $('pReceive').checked } }) });
+  if (window.guildRefresh) await window.guildRefresh();
+});
+function syncChatterBtn() {
+  const b = document.getElementById('chatterBtn');
+  if (!b) return;
+  b.setAttribute('aria-pressed', hallChatter ? 'true' : 'false');
+  b.title = hallChatter ? 'Hall chatter is on' : 'Hall chatter is off';
+}
+const passBtn = document.getElementById('passBtn');
+const passModal = document.getElementById('passModal');
+const passForm = document.getElementById('passForm');
+function closePass() {
+  if (passModal) passModal.hidden = true;
+  if (passForm) passForm.reset();
+  const msg = document.getElementById('passMsg');
+  if (msg) { msg.hidden = true; msg.textContent = ''; msg.classList.remove('err'); }
+}
+if (passBtn && passModal && passForm) {
+  passBtn.addEventListener('click', () => { closePass(); passModal.hidden = false; const cur = document.getElementById('passCurrent'); if (cur) cur.focus(); });
+  document.getElementById('passClose').addEventListener('click', closePass);
+  passModal.addEventListener('click', (e) => { if (e.target === passModal) closePass(); });
+  passForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('passMsg');
+    msg.hidden = false; msg.classList.remove('err'); msg.textContent = 'Saving…';
+    const body = {
+      current: document.getElementById('passCurrent').value,
+      next: document.getElementById('passNext').value,
+      confirm: document.getElementById('passConfirm').value,
+    };
+    try {
+      const r = await fetch('/api/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || 'Could not change the password.');
+      passForm.reset();
+      msg.classList.remove('err'); msg.textContent = 'Password changed.';
+    } catch (err) { msg.classList.add('err'); msg.textContent = err.message; }
+  });
+}
+const chatterBtn = document.getElementById('chatterBtn');
+if (chatterBtn) {
+  syncChatterBtn();
+  chatterBtn.addEventListener('click', () => {
+    hallChatter = !hallChatter;
+    localStorage.setItem('gh-chatter', hallChatter ? '1' : '0');
+    syncChatterBtn();
+    if (!hallChatter) {
+      for (const chat of hallChats) endChat(chat, true);
+      for (let i = hallChats.length - 1; i >= 0; i--) if (hallChats[i].done) hallChats.splice(i, 1);
+    }
+  });
+}
 if (params.get('open')) setTimeout(() => openPanel(params.get('open')), 300);
 if (params.has('log')) setTimeout(openLog, 300);

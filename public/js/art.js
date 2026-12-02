@@ -8,7 +8,7 @@ const P = {
   white: '#ffffff', silver: '#c0cbdc', steel: '#8b9bb4', slate: '#5a6988', navy: '#3a4466', ink: '#262b44', night: '#181425',
   hot: '#ff0044', violet: '#68386c', mauve: '#b55088', pink: '#f6757a', skin: '#e8b796', skinD: '#c28569',
 };
-const W = 384, H = 216, WALL_H = 68;
+const W = 512, H = 288, WALL_H = 80;
 
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 function mk(w, h) { const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'); g.imageSmoothingEnabled = false; return [c, g]; }
@@ -141,7 +141,7 @@ function drawCharacter(g, L, f) {
   // head
   B(4, 5, 8, 7, skin); B(5, 12, 6, 1, skin); B(11, 7, 1, 4, skinD);
   const hair = L.hair, hairD = L.hairD;
-  if (L.hat !== 'hood' && L.hat !== 'helmet') {
+  if (L.hat !== 'hood' && L.hat !== 'helmet' && L.hairStyle !== 'bald') {
     B(4, 3, 8, 1, hair); B(3, 4, 10, 2, hair); B(4, 6, 1, 1, hair); B(7, 6, 2, 1, hair); B(11, 6, 1, 1, hair); B(5, 4, 3, 1, L.hairL || hair);
     B(3, 5, 1, 1, hairD); B(12, 5, 1, 1, hairD);
     const hs = L.hairStyle;
@@ -191,6 +191,20 @@ function drawCharacter(g, L, f) {
       B(2, 0, 4, 1, P.white); B(2, 1, 5, 1, P.white); B(2, 2, 3, 1, P.silver);
       B(5, 2, 1, 1, P.cyan); B(2, 3, 2, 1, P.silver); B(2, 4, 1, 1, P.steel);
       break;
+    case 'antler':
+      B(2, 3, 2, 1, P.wood); B(1, 2, 1, 1, P.tan); B(0, 1, 1, 1, P.woodD);
+      B(12, 3, 2, 1, P.wood); B(14, 2, 1, 1, P.tan); B(15, 1, 1, 1, P.woodD);
+      B(6, 4, 4, 1, P.woodD);
+      break;
+    case 'wide':
+      B(1, 4, 14, 2, hc || P.woodD); B(3, 1, 10, 3, hd || P.wood); B(5, 0, 6, 1, P.amber); B(7, 2, 2, 1, P.yellow);
+      break;
+    case 'fedora':
+      B(2, 4, 12, 1, hd || P.ink); B(4, 1, 8, 3, hc || P.navy); B(5, 0, 6, 1, P.slate); B(11, 2, 2, 1, P.silver);
+      break;
+    case 'headband':
+      B(3, 5, 10, 1, hc || P.red); B(3, 6, 1, 2, hd || P.crimson); B(12, 6, 1, 1, hd || P.crimson); B(7, 5, 2, 1, P.yellow);
+      break;
   }
 
   switch (L.prop) {
@@ -238,6 +252,107 @@ function drawCharacter(g, L, f) {
       B(0, 13, 4, 7, P.steel); B(0, 13, 4, 1, P.silver); B(1, 14, 2, 5, L.trim || P.blue); B(1, 15, 2, 1, P.yellow); B(1, 17, 2, 1, P.yellow);
       B(13, 8, 1, 11, P.silver); B(13, 7, 1, 1, P.white); B(14, 9, 1, 9, P.steel); B(11, 19, 5, 1, P.amber); B(13, 20, 1, 3, P.woodD);
       break;
+    // Original recruit props. Simple hall pixels — not traced from any game.
+    case 'javelin':
+      R(14, 4 + b, 1, 16 - b, P.wood); B(13, 2, 3, 3, P.steel); B(14, 1, 1, 1, P.white); B(15, 8, 2, 3, P.greenD); break;
+    case 'claws':
+      B(12, 16, 1, 3, P.silver); B(14, 16, 1, 3, P.steel); B(16, 16, 1, 2, P.silver); B(12, 19, 5, 1, P.woodD); break;
+    case 'greatsword':
+      B(13, 6, 2, 14, P.silver); B(13, 5, 2, 1, P.white); B(14, 7, 1, 12, P.steel); B(10, 18, 7, 2, P.night); B(13, 20, 2, 3, P.woodD); break;
+    case 'twinaxes':
+      B(12, 14, 1, 6, P.woodD); B(11, 13, 3, 2, P.steel); B(15, 15, 1, 5, P.wood); B(14, 14, 3, 2, P.slate); break;
+    case 'totem':
+      R(14, 4 + b, 1, 18 - b, P.wood); B(13, 2, 3, 3, P.greenD); B(12, 3, 1, 1, P.amber); B(16, 3, 1, 1, P.amber); B(14, 6, 1, 2, P.woodD); break;
+    case 'bones':
+      B(12, 14, 4, 1, P.sand); B(13, 15, 1, 3, P.sand); B(15, 15, 1, 2, P.skinD); B(12, 13, 2, 2, P.sand); B(14, 12, 1, 1, P.white); B(12, 18, 3, 1, P.sand); break;
+    case 'mace':
+      B(13, 12, 1, 8, P.woodD); B(11, 10, 5, 3, P.steel); B(12, 10, 3, 1, P.silver); B(13, 9, 1, 1, P.amber); break;
+    case 'wand':
+      B(13, 12, 1, 8, P.wood); B(13, 11, 1, 1, L.orb || P.cyan); B(12, 10, 1, 1, P.white); B(14, 12, 1, 1, P.amber); break;
+    case 'flail':
+      B(13, 12, 1, 6, P.woodD); B(14, 10, 1, 1, P.silver); B(15, 8, 2, 2, P.slate); B(15, 8, 1, 1, P.white); break;
+    case 'crossbow':
+      B(11, 15, 6, 2, P.wood); B(12, 13, 1, 5, P.woodD); B(16, 14, 1, 4, P.steel); B(14, 15, 2, 1, P.silver); break;
+    case 'fists':
+      B(0, 16, 3, 2, P.sand); B(0, 18, 2, 1, P.tan); B(13, 16, 3, 2, P.sand); B(15, 18, 2, 1, P.woodD); break;
+    case 'fetish':
+      B(12, 14, 3, 4, P.woodD); B(13, 13, 1, 1, P.green); B(12, 15, 1, 1, P.sand); B(14, 16, 1, 1, P.red); B(13, 18, 1, 2, P.wood); break;
+    case 'handorb':
+      B(12, 15, 4, 4, L.orb || P.violet); B(13, 15, 1, 1, P.white); B(12, 18, 4, 1, P.silver); break;
+    case 'greataxe':
+      B(14, 8, 1, 14, P.woodD); B(11, 6, 5, 4, P.steel); B(12, 6, 3, 1, P.silver); B(16, 7, 2, 3, P.slate); B(10, 8, 1, 2, P.slate); break;
+    case 'rifle':
+      B(10, 14, 8, 2, P.woodD); B(16, 13, 3, 1, P.steel); B(12, 16, 1, 3, P.wood); B(14, 14, 2, 1, P.slate); break;
+    case 'grimoire':
+      B(11, 14, 5, 6, P.ink); B(15, 14, 1, 6, P.green); B(12, 15, 2, 1, P.violet); B(12, 17, 2, 1, P.green); B(11, 14, 5, 1, P.plum); break;
+    case 'flamesword':
+      B(13, 8, 1, 11, P.silver); B(14, 9, 1, 8, P.orange); B(15, 10, 1, 4, P.yellow); B(11, 18, 5, 1, P.crimson); B(13, 19, 1, 2, P.woodD); break;
+    case 'sickle':
+      B(13, 14, 1, 7, P.woodD); B(12, 12, 3, 1, P.silver); B(14, 11, 2, 2, P.steel); B(15, 10, 1, 1, P.white); break;
+    case 'scythe':
+      R(14, 2 + b, 1, 20 - b, P.woodD); B(10, 1, 4, 1, P.steel); B(9, 2, 2, 2, P.silver); B(8, 4, 2, 1, P.slate); break;
+    case 'horn':
+      B(12, 15, 5, 2, P.sand); B(16, 14, 2, 2, P.tan); B(12, 14, 2, 1, P.woodD); B(13, 16, 3, 1, P.amber); break;
+    case 'banner':
+      R(14, 2 + b, 1, 20 - b, P.woodD); B(15, 3, 4, 6, L.trim || P.crimson); B(15, 3, 4, 1, P.amber); B(18, 5, 1, 3, P.yellow); break;
+    case 'shortsword':
+      B(13, 12, 1, 8, P.silver); B(14, 13, 1, 6, P.steel); B(12, 18, 3, 1, P.amber); B(13, 19, 1, 2, P.woodD); break;
+    case 'pactblade':
+      B(13, 10, 1, 10, P.violet); B(14, 11, 1, 8, P.plum); B(13, 9, 1, 1, P.mauve); B(11, 18, 4, 1, P.night); B(13, 19, 1, 2, P.ink); break;
+    case 'towershield':
+      B(-1, 12, 5, 10, P.steel); B(-1, 12, 5, 1, P.silver); B(0, 14, 3, 6, L.trim || P.blue); B(1, 16, 1, 2, P.yellow); break;
+    case 'pistol':
+      B(12, 16, 4, 2, P.woodD); B(12, 15, 2, 1, P.steel); B(15, 16, 2, 1, P.slate); B(13, 17, 1, 2, P.wood); break;
+    case 'gear':
+      B(12, 14, 5, 5, P.steel); B(13, 15, 3, 3, P.slate); B(14, 16, 1, 1, P.amber); B(14, 13, 1, 1, P.silver); B(14, 19, 1, 1, P.silver); B(11, 16, 1, 1, P.silver); B(17, 16, 1, 1, P.silver); break;
+    case 'spyglass':
+      B(12, 15, 5, 2, P.woodD); B(16, 15, 2, 2, P.amber); B(12, 15, 1, 1, P.sky); B(11, 16, 1, 2, P.wood); break;
+    case 'rapier':
+      B(13, 8, 1, 12, P.silver); B(13, 7, 1, 1, P.white); B(12, 18, 3, 1, P.yellow); B(13, 19, 1, 3, P.night); break;
+    case 'rune':
+      B(12, 14, 4, 5, P.slate); B(13, 15, 2, 1, P.cyan); B(13, 17, 2, 1, P.cyan); B(14, 16, 1, 1, P.white); break;
+    case 'wisp':
+      B(14, 12, 3, 3, P.violet); B(15, 11, 1, 1, P.white); B(13, 13, 1, 1, P.mauve); B(17, 14, 1, 1, P.pink); break;
+    case 'lantern':
+      B(13, 14, 3, 4, P.amber); B(14, 15, 1, 2, P.yellow); B(14, 13, 1, 1, P.steel); B(13, 18, 3, 1, P.woodD); B(12, 15, 1, 2, P.orange); break;
+    case 'broom':
+      R(14, 2 + b, 1, 20 - b, P.wood); B(12, 0, 5, 3, P.sand); B(11, 1, 1, 2, P.tan); B(17, 1, 1, 2, P.woodD); break;
+    case 'glaive':
+      R(14, 2 + b, 1, 20 - b, P.woodD); B(12, 1, 5, 2, P.silver); B(13, 0, 3, 1, P.white); B(16, 3, 1, 2, P.steel); break;
+    case 'lance':
+      R(14, 0 + b, 1, 24 - b, P.woodD); B(13, -2, 3, 3, P.silver); B(15, 2, 3, 4, L.trim || P.sky); B(14, -2, 1, 1, P.white); break;
+    case 'shuriken':
+      B(13, 15, 3, 3, P.steel); B(14, 14, 1, 1, P.silver); B(14, 18, 1, 1, P.silver); B(12, 16, 1, 1, P.silver); B(16, 16, 1, 1, P.silver); B(14, 16, 1, 1, P.white); break;
+    case 'katana':
+      B(12, 8, 1, 12, P.silver); B(13, 9, 1, 8, P.steel); B(12, 7, 1, 1, P.white); B(11, 18, 3, 2, P.crimson); B(12, 20, 1, 2, P.night); break;
+    case 'twinblades':
+      B(12, 10, 1, 9, P.silver); B(15, 11, 1, 8, P.steel); B(12, 18, 1, 2, P.greenD); B(15, 18, 1, 2, P.woodD); break;
+    case 'whip':
+      B(13, 14, 1, 2, P.woodD); B(14, 15, 2, 1, P.tan); B(16, 14, 1, 1, P.wood); B(17, 12, 1, 2, P.tan); B(16, 11, 1, 1, P.amber); break;
+    case 'chakram':
+      B(12, 14, 5, 5, P.yellow); B(13, 15, 3, 3, P.night); B(14, 16, 1, 1, P.white); B(12, 16, 1, 1, P.orange); break;
+    case 'crystals':
+      B(12, 13, 2, 3, P.green); B(15, 14, 2, 4, P.cyan); B(13, 12, 1, 1, P.white); B(16, 13, 1, 1, P.white); break;
+    case 'palette':
+      B(11, 15, 5, 4, P.wood); B(12, 16, 1, 1, P.red); B(14, 16, 1, 1, P.sky); B(13, 17, 1, 1, P.yellow); B(15, 17, 1, 1, P.green); B(16, 14, 1, 3, P.woodD); break;
+    case 'trident':
+      R(14, 2 + b, 1, 20 - b, P.silver); B(12, 1, 1, 3, P.steel); B(16, 1, 1, 3, P.steel); B(14, 0, 1, 2, P.white); break;
+    case 'cards':
+      B(12, 14, 3, 4, P.sand); B(14, 15, 3, 4, P.night); B(13, 15, 1, 1, P.yellow); B(15, 16, 1, 1, P.violet); break;
+    case 'greatbow':
+      B(15, 6, 1, 14, P.wood); B(14, 7, 1, 2, P.woodD); B(14, 17, 1, 2, P.woodD); B(14, 8, 1, 10, P.silver); B(16, 12, 1, 2, P.amber); break;
+    case 'mistblade':
+      B(13, 6, 2, 14, P.violet); B(13, 5, 2, 1, P.cyan); B(14, 8, 1, 10, P.mauve); B(10, 18, 7, 2, P.ink); B(13, 20, 2, 2, P.night); break;
+    case 'harp':
+      B(11, 13, 1, 8, P.wood); B(15, 14, 1, 6, P.woodD); B(12, 13, 3, 1, P.amber); B(12, 20, 3, 1, P.amber); B(13, 15, 1, 4, P.silver); break;
+    case 'kiteshield':
+      B(-1, 11, 5, 11, P.white); B(-1, 11, 5, 1, P.yellow); B(0, 13, 3, 7, P.sky); B(1, 15, 1, 3, P.yellow); B(13, 10, 1, 9, P.silver); B(12, 18, 3, 1, P.amber); break;
+    case 'dualdaggers':
+      B(12, 14, 1, 5, P.silver); B(15, 15, 1, 4, P.steel); B(12, 13, 1, 1, P.green); B(15, 14, 1, 1, P.woodD); break;
+    case 'blackstaff':
+      R(13, 1 + b, 2, 22 - b, P.ink); B(12, -1, 4, 4, P.red); B(13, -1, 1, 1, P.yellow); B(11, 2, 1, 1, P.orange); break;
+    case 'gunblade':
+      B(13, 8, 1, 12, P.silver); B(14, 8, 1, 10, P.steel); B(12, 16, 3, 2, P.woodD); B(15, 15, 2, 1, P.slate); B(11, 18, 5, 1, P.amber); break;
   }
 }
 
@@ -291,7 +406,8 @@ function buildBackground() {
   const [c, g] = mk(W, H);
   const r = rng(1337);
   rect(g, 0, 0, W, WALL_H, P.navy);
-  for (let row = 0; row * 8 < 56; row++) {
+  const beamY = WALL_H - 14;
+  for (let row = 0; row * 8 < beamY; row++) {
     const off = row % 2 ? 8 : 0, y = row * 8;
     for (let x = -off; x < W; x += 16) {
       const v = r();
@@ -306,9 +422,9 @@ function buildBackground() {
   }
   rect(g, 0, 0, W, 5, P.woodD); rect(g, 0, 0, W, 1, P.wood); rect(g, 0, 5, W, 1, P.plum);
   for (let x = 6; x < W; x += 48) { rect(g, x, 2, 1, 1, P.plum); rect(g, x + 40, 3, 1, 1, P.plum); }
-  rect(g, 0, 54, W, 14, P.wood); rect(g, 0, 54, W, 1, P.tan); rect(g, 0, 55, W, 1, P.woodD);
-  for (let x = 3; x < W; x += 7) rect(g, x, 57, 1, 9, P.woodD);
-  rect(g, 0, 66, W, 2, P.plum);
+  rect(g, 0, beamY, W, 14, P.wood); rect(g, 0, beamY, W, 1, P.tan); rect(g, 0, beamY + 1, W, 1, P.woodD);
+  for (let x = 3; x < W; x += 7) rect(g, x, beamY + 3, 1, 9, P.woodD);
+  rect(g, 0, WALL_H - 2, W, 2, P.plum);
   for (let row = 0; row * 8 < H - WALL_H; row++) {
     const y = WALL_H + row * 8; let x = -((r() * 40) | 0);
     while (x < W) {
@@ -322,20 +438,20 @@ function buildBackground() {
   }
   g.fillStyle = 'rgba(24,20,37,0.35)'; g.fillRect(0, WALL_H, W, 2); g.fillStyle = 'rgba(24,20,37,0.15)'; g.fillRect(0, WALL_H + 2, W, 3);
 
-  const rx = 140, ry = 126, rw = 104, rh = 50;
+  const rx = 168, ry = 148, rw = 176, rh = 72;
   for (let i = 0; i < rh; i += 2) { rect(g, rx - 2, ry + i, 2, 1, P.sand); rect(g, rx + rw, ry + i, 2, 1, P.sand); }
   rect(g, rx, ry, rw, rh, P.crimson); rect(g, rx + 2, ry + 2, rw - 4, rh - 4, P.amber); rect(g, rx + 3, ry + 3, rw - 6, rh - 6, P.red);
   rect(g, rx + 6, ry + 6, rw - 12, rh - 12, P.crimson); rect(g, rx + 7, ry + 7, rw - 14, rh - 14, P.red);
-  for (let i = 0; i < 5; i++) { const cx = rx + 16 + i * 18, cy = ry + (rh >> 1); for (let d = 0; d < 5; d++) { rect(g, cx - d, cy - 4 + d, 1, 1, P.amber); rect(g, cx + d, cy - 4 + d, 1, 1, P.amber); rect(g, cx - d, cy + 4 - d, 1, 1, P.amber); rect(g, cx + d, cy + 4 - d, 1, 1, P.amber); } rect(g, cx, cy, 1, 1, P.yellow); }
+  for (let i = 0; i < 7; i++) { const cx = rx + 18 + i * 22, cy = ry + (rh >> 1); for (let d = 0; d < 5; d++) { rect(g, cx - d, cy - 4 + d, 1, 1, P.amber); rect(g, cx + d, cy - 4 + d, 1, 1, P.amber); rect(g, cx - d, cy + 4 - d, 1, 1, P.amber); rect(g, cx + d, cy + 4 - d, 1, 1, P.amber); } rect(g, cx, cy, 1, 1, P.yellow); }
   for (let i = 10; i < rw - 10; i += 6) { rect(g, rx + i, ry + 4, 2, 1, P.yellow); rect(g, rx + i, ry + rh - 5, 2, 1, P.yellow); }
 
-  for (const wx of [62, 352]) drawWindow(g, wx, 9);
-  drawBanner(g, 94, 8, P.red, P.crimson, 'sword');
-  drawBanner(g, 152, 8, P.blue, P.ink, 'star');
-  drawBanner(g, 218, 8, P.blue, P.ink, 'star');
-  drawBanner(g, 248, 8, P.greenD, P.forest, 'sword');
-  drawCrest(g, 177, 8);
-  drawBoardFrame(g, 276, 12);
+  for (const wx of [24, 470]) drawWindow(g, wx, 16);
+  drawBanner(g, 72, 14, P.red, P.crimson, 'sword');
+  drawBanner(g, 124, 14, P.blue, P.ink, 'star');
+  drawBanner(g, 280, 14, P.blue, P.ink, 'star');
+  drawBanner(g, 332, 14, P.greenD, P.forest, 'sword');
+  drawCrest(g, 196, 12);
+  drawBoardFrame(g, 388, 18);
   return c;
 }
 function drawWindow(g, x, y) {
@@ -369,7 +485,7 @@ function drawCrest(g, x, y) {
   }), x, y);
   drawText(g, 'GUILD', x + 5, y + 3, P.plum); drawText(g, 'GUILD', x + 5, y + 2, P.yellow);
 }
-const BOARD = { x: 276, y: 12, w: 68, h: 40 };
+const BOARD = { x: 388, y: 18, w: 68, h: 40 };
 function drawBoardFrame(g, x, y) {
   blit(g, sprite(BOARD.w, BOARD.h, (R) => {
     R(0, 0, BOARD.w, BOARD.h, P.woodD); R(2, 2, BOARD.w - 4, BOARD.h - 4, P.wood);
@@ -400,7 +516,7 @@ function buildProps() {
       }
     }
     R(26, 41, 5, 4, P.sand); R(27, 40, 3, 1, P.white); R(27, 42, 1, 1, P.night); R(29, 42, 1, 1, P.night);
-  }), 6, 12, 68);
+  }), 8, 26, 84);
 
   add(sprite(84, 22, (R) => {
     R(0, 0, 84, 5, P.tan); R(0, 0, 84, 1, P.sand); R(0, 4, 84, 1, P.skinD);
@@ -411,30 +527,30 @@ function buildProps() {
     R(66, -3, 5, 3, P.amber); R(67, -4, 3, 1, P.amber); R(68, -5, 1, 1, P.yellow); R(65, -1, 7, 1, P.woodD);
     R(56, -6, 3, 6, P.green); R(56, -6, 1, 2, P.white); R(57, -7, 1, 1, P.woodD);
     R(22, -2, 8, 2, P.white); R(23, -3, 6, 1, P.silver);
-  }), 150, 82, 104, { kind: 'counter' });
+  }), 188, 90, 114, { kind: 'counter' });
 
   add(sprite(36, 16, (R) => {
     R(0, 0, 36, 4, P.wood); R(0, 0, 36, 1, P.tan); R(1, 4, 34, 2, P.woodD); R(2, 6, 3, 10, P.woodD); R(31, 6, 3, 10, P.woodD);
     R(2, -3, 10, 3, P.red); R(3, -6, 9, 3, P.blue); R(2, -8, 10, 2, P.greenD); R(2, -2, 10, 1, P.amber); R(3, -5, 9, 1, P.sand); R(11, -6, 1, 3, P.ink);
     R(14, -2, 10, 2, P.sand); R(18, -2, 1, 2, P.skinD); R(15, -1, 2, 1, P.slate); R(20, -1, 3, 1, P.slate);
     R(26, -2, 6, 2, P.amber); R(27, -3, 4, 1, P.woodD);
-  }), 20, 100, 110, { kind: 'researchDesk' });
+  }), 8, 100, 118, { kind: 'researchDesk' });
 
   add(sprite(30, 24, (R) => {
     R(2, 12, 2, 12, P.woodD); R(26, 12, 2, 12, P.woodD); R(4, 20, 22, 1, P.woodD);
     R(0, 0, 30, 12, P.woodD); R(1, 1, 28, 10, P.blue); R(1, 1, 28, 1, P.sky);
     R(4, 3, 10, 1, P.cyan); R(4, 3, 1, 6, P.cyan); R(4, 8, 10, 1, P.cyan); R(13, 3, 1, 6, P.cyan); R(7, 5, 4, 2, P.sky);
     R(17, 3, 8, 1, P.silver); R(17, 5, 6, 1, P.silver); R(17, 7, 8, 1, P.silver); R(20, 9, 4, 1, P.cyan);
-  }), 88, 94, 118, { kind: 'drafting' });
+  }), 118, 102, 128, { kind: 'drafting' });
 
   add(sprite(42, 18, (R) => {
     R(0, 0, 42, 5, P.wood); R(0, 0, 42, 1, P.tan); R(0, 5, 42, 2, P.woodD); R(2, 7, 3, 11, P.woodD); R(37, 7, 3, 11, P.woodD); R(5, 14, 32, 2, P.woodD);
     R(30, -10, 2, 10, P.slate); R(30, -10, 8, 2, P.slate); R(36, -10, 2, 4, P.slate); R(34, -6, 6, 6, P.navy); R(35, -5, 4, 3, P.amber); R(35, -5, 1, 1, P.yellow);
     R(3, -2, 6, 2, P.steel); R(4, -3, 1, 1, P.steel); R(11, -1, 8, 1, P.woodD); R(11, -2, 2, 1, P.steel);
     R(8, 10, 6, 4, P.slate); R(9, 9, 4, 1, P.slate);
-  }), 66, 150, 168, { kind: 'workbench' });
+  }), 72, 176, 196, { kind: 'workbench' });
 
-  add(sprite(10, 8, (R) => { R(0, 0, 10, 2, P.woodD); R(0, 0, 10, 1, P.wood); R(1, 2, 1, 6, P.woodD); R(8, 2, 1, 6, P.woodD); R(2, 5, 6, 1, P.woodD); }), 187, 150, 149);
+  add(sprite(10, 8, (R) => { R(0, 0, 10, 2, P.woodD); R(0, 0, 10, 1, P.wood); R(1, 2, 1, 6, P.woodD); R(8, 2, 1, 6, P.woodD); R(2, 5, 6, 1, P.woodD); }), 300, 126, 138);
 
   add(sprite(24, 34, (R) => {
     R(3, 8, 2, 26, P.woodD); R(19, 8, 2, 26, P.woodD); R(11, 4, 2, 26, P.woodD); R(1, 22, 22, 2, P.woodD);
@@ -442,13 +558,13 @@ function buildProps() {
     R(2, 2, 20, 9, P.sky); R(2, 8, 20, 3, P.cyan); R(15, 3, 4, 4, P.yellow); R(16, 4, 2, 2, P.white);
     R(2, 11, 20, 7, P.green); R(5, 9, 8, 3, P.greenD); R(7, 8, 4, 1, P.greenD); R(2, 15, 20, 3, P.forest);
     R(8, 12, 3, 5, P.mauve); R(9, 11, 1, 1, P.pink); R(14, 13, 2, 2, P.red);
-  }), 290, 130, 164, { kind: 'easel' });
+  }), 452, 132, 168, { kind: 'easel' });
 
   add(sprite(22, 18, (R) => {
     R(7, 6, 8, 10, P.steel); R(7, 6, 2, 10, P.silver); R(13, 6, 2, 10, P.slate); R(4, 15, 14, 3, P.slate); R(4, 15, 14, 1, P.steel);
     R(0, 0, 22, 6, P.steel); R(1, 0, 20, 1, P.silver); R(2, 1, 18, 2, P.cyan); R(2, 1, 18, 1, P.sky); R(0, 5, 22, 1, P.slate);
     R(9, 9, 4, 1, P.amber); R(10, 8, 2, 3, P.amber);
-  }), 318, 92, 110, { kind: 'font' });
+  }), 468, 104, 124, { kind: 'font' });
 
   add(sprite(34, 40, (R) => {
     R(8, 0, 18, 14, P.slate); R(8, 0, 18, 1, P.steel); R(12, 2, 10, 1, P.navy);
@@ -456,38 +572,38 @@ function buildProps() {
     for (let yy = 0; yy < 26; yy += 4) for (let xx = (yy / 4) % 2 ? -4 : 0; xx < 34; xx += 8) { const x0 = Math.max(0, xx + 1), x1 = Math.min(34, xx + 7); if (x1 > x0) { R(x0, 14 + yy + 1, x1 - x0, 2, P.slate); R(x0, 14 + yy + 1, x1 - x0, 1, P.steel); } }
     R(6, 24, 22, 12, P.night); R(8, 22, 18, 2, P.night); R(7, 30, 20, 6, P.orange); R(8, 32, 18, 4, P.amber); R(10, 33, 4, 2, P.yellow); R(18, 34, 5, 1, P.yellow);
     R(0, 14, 34, 1, P.steel); R(0, 36, 34, 4, P.ink);
-  }), 4, 140, 180, { kind: 'forge' });
+  }), 6, 168, 210, { kind: 'forge' });
   add(sprite(18, 14, (R) => {
     R(5, 8, 8, 6, P.woodD); R(5, 8, 8, 1, P.wood); R(6, 10, 1, 3, P.plum);
     R(0, 0, 16, 3, P.slate); R(0, 0, 16, 1, P.steel); R(-2, 1, 3, 1, P.slate); R(4, 3, 8, 2, P.navy); R(2, 5, 12, 3, P.slate);
     R(3, -1, 7, 1, P.orange); R(4, -1, 4, 1, P.yellow);
-  }), 44, 186, 200, { kind: 'anvil' });
+  }), 46, 214, 230, { kind: 'anvil' });
   add(sprite(16, 22, (R) => {
     R(0, 18, 16, 4, P.woodD); R(0, 8, 16, 2, P.woodD); R(1, 8, 2, 14, P.woodD); R(13, 8, 2, 14, P.woodD);
     R(4, 0, 2, 18, P.silver); R(4, 0, 1, 18, P.white); R(3, 12, 4, 1, P.amber);
     R(9, 3, 2, 15, P.woodD); R(8, 1, 4, 3, P.slate); R(9, 0, 2, 1, P.steel);
-  }), 10, 190, 212);
+  }), 8, 238, 260);
 
   add(sprite(28, 22, (R) => {
     R(3, 6, 22, 12, P.ink); R(1, 8, 26, 8, P.ink); R(5, 18, 18, 2, P.ink); R(4, 8, 3, 5, P.navy); R(4, 9, 1, 3, P.slate);
     R(0, 4, 28, 3, P.navy); R(1, 4, 26, 1, P.slate); R(2, 5, 24, 2, P.green); R(4, 5, 8, 1, P.yellow);
     R(4, 20, 2, 2, P.ink); R(22, 20, 2, 2, P.ink);
-  }), 340, 180, 202, { kind: 'cauldron' });
+  }), 458, 198, 222, { kind: 'cauldron' });
   add(sprite(22, 14, (R) => {
     R(0, 4, 22, 3, P.wood); R(0, 4, 22, 1, P.tan); R(1, 7, 2, 7, P.woodD); R(19, 7, 2, 7, P.woodD);
     R(2, 0, 3, 4, P.mauve); R(3, -1, 1, 1, P.silver); R(7, -2, 4, 6, P.cyan); R(8, -3, 2, 1, P.silver); R(8, -1, 1, 2, P.white);
     R(13, 1, 3, 3, P.amber); R(14, 0, 1, 1, P.silver); R(17, 0, 3, 4, P.green);
-  }), 356, 160, 174);
+  }), 424, 206, 222);
 
   add(sprite(10, 18, (R) => {
     R(4, 6, 2, 10, P.woodD); R(1, 16, 8, 2, P.woodD); R(0, 2, 10, 5, P.woodD); R(1, 1, 8, 3, P.sand); R(5, 1, 1, 3, P.skinD); R(2, 2, 2, 1, P.violet); R(6, 2, 2, 1, P.violet);
-  }), 230, 104, 122);
+  }), 360, 104, 124);
 
   add(sprite(40, 14, (R) => {
     R(0, 0, 40, 5, P.wood); R(0, 0, 40, 1, P.tan); R(0, 5, 40, 2, P.woodD); R(3, 7, 3, 7, P.woodD); R(34, 7, 3, 7, P.woodD);
     R(5, -5, 4, 5, P.amber); R(5, -6, 4, 2, P.white); R(9, -4, 1, 3, P.amber); R(30, -5, 4, 5, P.amber); R(30, -6, 4, 2, P.white); R(34, -4, 1, 3, P.amber);
     R(15, -3, 10, 3, P.clay); R(16, -4, 8, 1, P.tan); R(17, -3, 1, 1, P.tan); R(21, -3, 1, 1, P.tan);
-  }), 182, 196, 210);
+  }), 196, 246, 262);
   // Gemini's observatory corner: brass telescope on a tripod + star-chart stand
   add(sprite(24, 26, (R) => {
     R(6, 14, 1, 12, P.woodD); R(11, 14, 1, 12, P.woodD); R(16, 14, 1, 12, P.woodD); R(5, 25, 3, 1, P.woodD); R(15, 25, 3, 1, P.woodD);
@@ -495,25 +611,35 @@ function buildProps() {
     R(2, 8, 4, 4, P.amber); R(5, 6, 4, 4, P.amber); R(8, 4, 4, 4, P.amber); R(11, 2, 4, 4, P.amber); R(14, 0, 5, 4, P.amber);
     R(3, 8, 2, 1, P.yellow); R(6, 6, 2, 1, P.yellow); R(9, 4, 2, 1, P.yellow); R(12, 2, 2, 1, P.yellow); R(15, 0, 3, 1, P.yellow);
     R(18, 0, 2, 4, P.woodD); R(19, 1, 1, 2, P.cyan); R(10, 9, 3, 3, P.woodD);
-  }), 238, 156, 182, { kind: 'telescope' });
+  }), 332, 160, 188, { kind: 'telescope' });
   add(sprite(16, 22, (R) => {
     R(7, 12, 2, 10, P.woodD); R(3, 21, 10, 1, P.woodD);
     R(0, 0, 16, 13, P.woodD); R(1, 1, 14, 11, P.ink);
     R(3, 3, 1, 1, P.yellow); R(6, 5, 1, 1, P.white); R(9, 3, 1, 1, P.cyan); R(12, 6, 1, 1, P.yellow); R(4, 8, 1, 1, P.white); R(10, 9, 1, 1, P.white);
     R(4, 4, 2, 1, P.slate); R(7, 4, 2, 1, P.slate); R(10, 4, 1, 1, P.slate); R(5, 7, 1, 1, P.slate); R(11, 7, 1, 2, P.slate);
     R(1, 1, 14, 1, P.navy);
-  }), 290, 172, 194, { kind: 'starchart' });
+  }), 376, 154, 178, { kind: 'starchart' });
   const barrel = sprite(14, 16, (R) => { R(1, 0, 12, 16, P.wood); R(0, 2, 14, 12, P.wood); R(10, 1, 3, 14, P.woodD); R(0, 3, 14, 1, P.slate); R(0, 12, 14, 1, P.slate); R(2, 0, 10, 2, P.clay); R(3, 1, 8, 1, P.tan); R(3, 4, 1, 7, P.clay); });
-  add(barrel, 118, 190, 206); add(barrel, 132, 196, 212);
-  add(sprite(14, 12, (R) => { R(0, 0, 14, 12, P.wood); R(0, 0, 14, 1, P.tan); R(0, 5, 14, 1, P.woodD); R(1, 1, 1, 10, P.clay); R(12, 1, 1, 10, P.woodD); R(2, 2, 10, 2, P.clay); }), 98, 200, 212);
+  add(barrel, 132, 250, 266); add(barrel, 146, 256, 272);
+  add(sprite(14, 12, (R) => { R(0, 0, 14, 12, P.wood); R(0, 0, 14, 1, P.tan); R(0, 5, 14, 1, P.woodD); R(1, 1, 1, 10, P.clay); R(12, 1, 1, 10, P.woodD); R(2, 2, 10, 2, P.clay); }), 116, 254, 268);
   const plant = sprite(12, 18, (R) => {
     R(2, 11, 8, 7, P.rust); R(2, 11, 8, 2, P.clay); R(3, 13, 1, 4, P.clay);
     R(5, 1, 2, 10, P.greenD); R(1, 3, 4, 3, P.green); R(7, 0, 4, 3, P.green); R(0, 6, 5, 3, P.greenD); R(7, 5, 5, 3, P.green); R(3, 8, 3, 3, P.green); R(8, 2, 1, 1, P.yellow);
   });
-  add(plant, 48, 54, 72); add(plant, 268, 54, 72); add(plant, 370, 196, 214);
+  add(plant, 64, 64, 84); add(plant, 330, 64, 84); add(plant, 492, 248, 268); add(plant, 78, 256, 274);
   add(sprite(20, 12, (R) => {
     R(0, 4, 20, 8, P.wood); R(1, 0, 18, 4, P.woodD); R(2, 1, 16, 2, P.wood); R(0, 4, 20, 1, P.amber); R(0, 4, 1, 8, P.amber); R(19, 4, 1, 8, P.amber); R(9, 4, 2, 3, P.yellow); R(9, 6, 2, 1, P.woodD);
-  }), 350, 58, 72);
+  }), 470, 62, 80);
+  add(sprite(22, 14, (R) => {
+    R(0, 4, 22, 10, P.woodD); R(1, 5, 20, 8, P.wood); R(1, 5, 20, 1, P.tan); R(1, 12, 20, 1, P.plum);
+    R(3, 7, 6, 4, P.amber); R(4, 8, 4, 2, P.yellow); R(12, 7, 6, 3, P.steel); R(13, 8, 4, 1, P.silver);
+    R(8, 2, 6, 2, P.amber);
+  }), 168, 252, 266);
+  add(sprite(26, 16, (R) => {
+    R(2, 6, 22, 8, P.wood); R(2, 6, 22, 1, P.tan); R(0, 8, 26, 6, P.woodD); R(0, 13, 26, 1, P.plum);
+    R(4, 0, 2, 6, P.woodD); R(20, 0, 2, 6, P.woodD); R(6, 2, 14, 2, P.woodD);
+    R(8, 9, 4, 2, P.red); R(14, 9, 4, 2, P.steel);
+  }), 300, 248, 264);
   return props;
 }
 

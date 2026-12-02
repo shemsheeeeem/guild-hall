@@ -2,6 +2,9 @@
 // Works in the browser (global RecruitGen, uses the palette P from art.js) and in Node (server.js requires it for titles).
 (function (root) {
   'use strict';
+  const Pool = (typeof module !== 'undefined' && module.exports && typeof require === 'function') ? require('./class-pool.js') : root.ClassPool;
+  const CLASS_POOL = (Pool && Pool.CLASS_POOL) || [];
+  const GAMES = (Pool && Pool.GAMES) || {};
   function hash(s) { let h = 2166136261; for (const ch of String(s)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619) >>> 0; } return h >>> 0; }
   function mulberry(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
@@ -85,13 +88,65 @@
     return { ...pick, epithets: GENERIC.epithets, blurb: GENERIC.blurb, matched: false };
   }
   const titleCase = (s) => String(s).trim().replace(/\s+/g, ' ').replace(/(^|[\s\-'’])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
-  function makeTitle(name, cls) {
+  const EPITHETS = ['Oathkeeper', 'Pathfinder', 'Nightstep', 'Dawnblade', 'Hearthward', 'Stormlantern', 'Quickfinger', 'Ironvow', 'Starweaver', 'Mosscloak', 'Brightshield', 'Ashwalker', 'Silverquill', 'Wildmark', 'Cinderhand', 'Glassorb', 'Runehand', 'Trailwhistle', 'Goldmantle', 'Shadowcup', 'Oakbinder', 'Frostnib', 'Bannerhand', 'Emberstep', 'Larkspine', 'Voidlatch', 'Sunmantle', 'Briarhook', 'Mistcrown', 'Keepsake'];
+  function poolEntry(cls, game) {
+    if (!game) return null;
+    const c = String(cls || '').trim().toLowerCase();
+    const g = String(game || '').trim().toLowerCase();
+    return CLASS_POOL.find((e) => e.name.toLowerCase() === c && (e.game.toLowerCase() === g || e.gameId === g || e.short.toLowerCase() === g)) || null;
+  }
+  function epithetsFor(id) {
+    const h = hash(id);
+    return [0, 1, 2].map((i) => EPITHETS[(h + i * 13) % EPITHETS.length]);
+  }
+  function makeTitle(name, cls, game) {
+    const entry = poolEntry(cls, game);
+    if (entry && !entry.legacy) {
+      const list = epithetsFor(entry.id);
+      const r = mulberry(hash(name + '|' + entry.id));
+      return `${titleCase(cls)} · ${list[Math.floor(r() * list.length)]}`;
+    }
     const a = archetype(cls, name), r = mulberry(hash(name + '|' + cls));
     return `${titleCase(cls)} · ${a.epithets[Math.floor(r() * a.epithets.length)]}`;
   }
-  function makeBlurb(name, cls) { return archetype(cls, name).blurb; }
+  function makeBlurb(name, cls, game) {
+    const entry = poolEntry(cls, game);
+    if (entry && !entry.legacy && entry.blurb) return entry.blurb;
+    return archetype(cls, name).blurb;
+  }
 
-  function makeLook(name, cls, P, id) {
+  function lookFromPool(name, cls, game, P, id) {
+    const entry = poolEntry(cls, game);
+    if (!entry || !entry.look || !P) return null;
+    const S = entry.look;
+    const r = mulberry(hash(String(name).toLowerCase() + '|' + entry.id));
+    const col = (k) => P[k];
+    const hairs = [['rust', 'crimson', 'clay'], ['yellow', 'amber', 'white'], ['woodD', 'plum', 'wood'], ['silver', 'steel', 'white'], ['night', 'ink', 'navy'], ['pink', 'mauve', 'white'], ['orange', 'rust', 'amber'], ['plum', 'night', 'violet'], ['white', 'silver', 'white'], ['green', 'greenD', 'yellow'], ['cyan', 'sky', 'white']];
+    const [h, hd, hl] = S.hair ? [S.hair, S.hairD || S.hair, S.hairL || S.hair] : hairs[Math.floor(r() * hairs.length)];
+    const styles = ['short', 'long', 'bob', 'spiky', 'pony'];
+    const eyes = ['cyan', 'sky', 'violet', 'greenD', 'amber', 'red', 'blue'];
+    const L = {
+      id: id || entry.id,
+      hair: col(h), hairD: col(hd), hairL: col(hl),
+      hairStyle: S.hairStyle || styles[Math.floor(r() * styles.length)],
+      eye: col(S.eye || eyes[Math.floor(r() * eyes.length)]),
+      outfit: S.outfit, main: col(S.main), mainD: col(S.mainD), trim: col(S.trim),
+      hat: S.hat || 'none', prop: S.prop,
+    };
+    for (const k of ['cape', 'sash', 'pants', 'boots', 'mask', 'hatC', 'hatD', 'hatL', 'gem', 'orb', 'skin', 'skinD', 'arm']) {
+      if (S[k]) L[k] = col(S[k]);
+    }
+    if (S.beard) L.beard = true;
+    if (S.specs) L.specs = true;
+    if (S.stars) L.stars = true;
+    for (const k of Object.keys(L)) if (L[k] == null || L[k] === false) delete L[k];
+    return L;
+  }
+  function makeLook(name, cls, P, id, game) {
+    if (game && game !== 'Diablo IV') {
+      const pooled = lookFromPool(name, cls, game, P, id);
+      if (pooled) return pooled;
+    }
     const a = archetype(cls, name), r = mulberry(hash(String(name).toLowerCase() + '|' + String(cls).toLowerCase()));
     const pick = (arr) => arr[Math.floor(r() * arr.length)];
     const col = (k) => P[k];
@@ -133,7 +188,19 @@
     return L;
   }
 
-  const API = { hash, archetype, makeTitle, makeBlurb, makeLook, titleCase, CLASSES: CLASS_NAMES, canonicalClass, officialName: (c) => (canonicalClass(c) || {}).name };
+  function recruitLook(rec, P) {
+    const stamp = (rec.id || 'recruit') + '~' + hash(String(rec.cls || '') + '|' + String(rec.createdAt || '') + '|' + String(rec.game || ''));
+    return makeLook(rec.name, rec.cls, P, stamp, rec.game);
+  }
+  function describeLook(entry) {
+    if (!entry || entry.legacy || !entry.look) {
+      const d4 = canonicalClass(entry && entry.name);
+      return d4 ? { legacy: true, outfit: d4.outfit, hat: d4.hat, prop: d4.prop, colors: 'procedural Diablo IV sets' } : { legacy: true };
+    }
+    const S = entry.look;
+    return { legacy: false, outfit: S.outfit, hat: S.hat, prop: S.prop, main: S.main, mainD: S.mainD, trim: S.trim, cape: S.cape || '', mask: S.mask || '', hairStyle: S.hairStyle || '', beard: !!S.beard, specs: !!S.specs, stars: !!S.stars };
+  }
+  const API = { hash, archetype, makeTitle, makeBlurb, makeLook, recruitLook, lookFromPool, poolEntry, describeLook, titleCase, CLASSES: CLASS_NAMES, CLASS_POOL, GAMES, canonicalClass, officialName: (c) => (canonicalClass(c) || {}).name };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.RecruitGen = API;
 })(typeof window !== 'undefined' ? window : globalThis);

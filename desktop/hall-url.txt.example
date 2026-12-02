@@ -1,0 +1,3 @@
+# Copy to hall-url.txt next to GuildHall.exe (one address per line; the first that answers is used).
+# Lines starting with # are ignored.
+https://guild-hall.example
