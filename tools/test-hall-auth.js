@@ -91,6 +91,13 @@ describe('auth helpers', () => {
       savedText: 'https://saved.example',
     }), ['https://beside-exe.example']);
     assert.deepEqual(Urls.resolveHallUrls({ savedText: 'https://saved.example' }), ['https://saved.example']);
+    assert.equal(Urls.hallProbeOk(200), true);
+    assert.equal(Urls.hallProbeOk(401), true);
+    assert.equal(Urls.hallProbeOk(302, '/login?next=%2F'), true);
+    assert.equal(Urls.hallProbeOk(303, 'https://hall.example/login'), true);
+    assert.equal(Urls.hallProbeOk(302, 'https://hall.example/elsewhere'), false);
+    assert.equal(Urls.hallProbeOk(500), false);
+    assert.equal(Urls.hallProbeOk(404), false);
   });
 });
 

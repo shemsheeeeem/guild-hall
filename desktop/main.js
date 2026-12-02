@@ -2,7 +2,7 @@
 const { app, BrowserWindow, Menu, shell, ipcMain, net, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
-const { resolveHallUrls, PLACEHOLDER_HALL_URL } = require('./url-config');
+const { resolveHallUrls, PLACEHOLDER_HALL_URL, hallProbeOk } = require('./url-config');
 
 function readText(file) {
   try { return fs.readFileSync(file, 'utf8'); } catch { return ''; }
@@ -50,14 +50,33 @@ function saveState() {
   } catch { /* ignore */ }
 }
 
-async function probe(url) {
-  const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), PROBE_TIMEOUT_MS);
-  try {
-    const res = await net.fetch(url + '/api/state', { signal: ctl.signal, bypassCustomProtocolHandlers: true });
-    // Only 2xx/3xx count as reachable. A MagicDNS 500 (wrong host) must not win.
-    return res.status >= 200 && res.status < 400;
-  } catch { return false; } finally { clearTimeout(t); }
+function probe(url) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let req;
+    const done = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(ok);
+    };
+    const timer = setTimeout(() => { try { req && req.abort(); } catch { /* already finished */ } done(false); }, PROBE_TIMEOUT_MS);
+    try {
+      req = net.request({ method: 'GET', url: url + '/api/state', redirect: 'manual' });
+    } catch { return done(false); }
+    req.on('redirect', (statusCode, _method, redirectUrl) => {
+      done(hallProbeOk(statusCode, redirectUrl));
+      try { req.abort(); } catch { /* already finished */ }
+    });
+    req.on('response', (res) => {
+      const location = res.headers && (res.headers.location || res.headers.Location);
+      done(hallProbeOk(res.statusCode, location));
+      res.on('data', () => {});
+    });
+    req.on('error', () => done(false));
+    try { req.setHeader('ngrok-skip-browser-warning', '1'); } catch { /* header still set by the session hook */ }
+    req.end();
+  });
 }
 
 async function findReachable() {
@@ -214,6 +233,15 @@ if (!gotLock) {
         return isAllowed(requestingOrigin || (wc && wc.getURL && wc.getURL()) || '');
       }
       return false;
+    });
+    // ngrok's free tier answers with a browser warning unless this header is present.
+    // The listener only adds it for the current hall origin, including after the address changes.
+    hallSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+      const headers = Object.assign({}, details.requestHeaders);
+      try {
+        if (allowedOrigins().includes(new URL(details.url).origin)) headers['ngrok-skip-browser-warning'] = '1';
+      } catch { /* not a hall request */ }
+      callback({ requestHeaders: headers });
     });
     buildMenu();
     createWindow();

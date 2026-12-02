@@ -20,5 +20,21 @@ function resolveHallUrls({ env, exeText, savedText, appText, placeholder } = {})
   if (app.length) return app;
   return [placeholder || PLACEHOLDER_HALL_URL];
 }
+function locationIsLogin(location) {
+  const raw = Array.isArray(location) ? location[0] : location;
+  if (!raw) return false;
+  try {
+    const path = new URL(String(raw), 'http://hall.local').pathname.replace(/\/+$/, '') || '/';
+    return path === '/login';
+  } catch { return false; }
+}
+// /api/state is 401 when the password gate is on, or 302/303 to /login. Either means the hall is up.
+function hallProbeOk(status, location) {
+  if (status === 401) return true;
+  if ((status === 302 || status === 303) && locationIsLogin(location)) return true;
+  if (status >= 200 && status < 300) return true;
+  if (status >= 300 && status < 400 && status !== 302 && status !== 303) return true;
+  return false;
+}
 
-module.exports = { PLACEHOLDER_HALL_URL, urlsFromText, resolveHallUrls };
+module.exports = { PLACEHOLDER_HALL_URL, urlsFromText, resolveHallUrls, locationIsLogin, hallProbeOk };
