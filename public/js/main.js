@@ -72,6 +72,8 @@ async function refresh() {
     const s = await stateRes.json();
     const logoutLink = document.getElementById('logoutLink');
     if (logoutLink) logoutLink.hidden = !s.authRequired;
+    const passBtn = document.getElementById('passBtn');
+    if (passBtn) passBtn.hidden = !s.authRequired;
     const [q, rc, sch, usage, memory] = await Promise.all([
       fetch('/api/quests?limit=300').then((r) => r.json()),
       fetch('/api/recruits').then((r) => r.json()).catch(() => null),
@@ -736,6 +738,37 @@ function syncChatterBtn() {
   if (!b) return;
   b.setAttribute('aria-pressed', hallChatter ? 'true' : 'false');
   b.title = hallChatter ? 'Hall chatter is on' : 'Hall chatter is off';
+}
+const passBtn = document.getElementById('passBtn');
+const passModal = document.getElementById('passModal');
+const passForm = document.getElementById('passForm');
+function closePass() {
+  if (passModal) passModal.hidden = true;
+  if (passForm) passForm.reset();
+  const msg = document.getElementById('passMsg');
+  if (msg) { msg.hidden = true; msg.textContent = ''; msg.classList.remove('err'); }
+}
+if (passBtn && passModal && passForm) {
+  passBtn.addEventListener('click', () => { closePass(); passModal.hidden = false; const cur = document.getElementById('passCurrent'); if (cur) cur.focus(); });
+  document.getElementById('passClose').addEventListener('click', closePass);
+  passModal.addEventListener('click', (e) => { if (e.target === passModal) closePass(); });
+  passForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = document.getElementById('passMsg');
+    msg.hidden = false; msg.classList.remove('err'); msg.textContent = 'Saving…';
+    const body = {
+      current: document.getElementById('passCurrent').value,
+      next: document.getElementById('passNext').value,
+      confirm: document.getElementById('passConfirm').value,
+    };
+    try {
+      const r = await fetch('/api/password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j.ok) throw new Error(j.error || 'Could not change the password.');
+      passForm.reset();
+      msg.classList.remove('err'); msg.textContent = 'Password changed.';
+    } catch (err) { msg.classList.add('err'); msg.textContent = err.message; }
+  });
 }
 const chatterBtn = document.getElementById('chatterBtn');
 if (chatterBtn) {

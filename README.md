@@ -14,7 +14,7 @@ Keys come from the environment only. Copy `.env.example` to `.env` and fill in
 
 Open http://<box>:8787/  ·  `?still&t=3.3` freezes animation (screenshots)  ·  `?open=<botId>` opens a panel  ·  `?log` opens the quest board.
 
-Set `GUILD_HALL_PASSWORD` to require a login before the hall is reachable on a public HTTPS address. Leave it unset and the hall stays open. A request from this machine with no `X-Forwarded-For` or `CF-Connecting-IP` header skips the password, so the local routines keep working. A tunnel that connects from localhost still counts as remote when it sends either of those headers. Sessions last 30 days (`data/sessions.json`). Log out from the header.
+Set `GUILD_HALL_PASSWORD` to require a login before the hall is reachable on a public HTTPS address. Leave it unset and the hall stays open. The first value, of any length, is hashed into `data/auth.json`. After that file exists it wins over the env var. Change it from the header (current password, new password, confirm). A new password must be at least 6 characters. Other sessions are signed out. A request from this machine with no `X-Forwarded-For` or `CF-Connecting-IP` header skips the password, so the local routines keep working. A tunnel that connects from localhost still counts as remote when it sends either of those headers. Sessions last 30 days (`data/sessions.json`). Log out from the header.
 
 ## Files
 - `server.js` — zero-dependency Node server. `GET /api/state`, `GET /api/quests?limit=&bot=`, `POST /api/quest {bot,task}`, `POST /api/status {bot,status,task?}`.

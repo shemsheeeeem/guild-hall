@@ -43,6 +43,7 @@
         <span class="usage" id="usageBar" title="Today in Asia/Shanghai"></span>
         <button id="chatterBtn" class="chatter-btn" type="button" aria-pressed="true" title="Hall chatter is on"><span class="chatter-long">Hall chatter</span><span class="chatter-short">Chat</span></button>
         <button id="muteBtn" class="mute" type="button" aria-pressed="false" title="Mute quest chime" aria-label="Mute quest chime"><i></i></button>
+        <button id="passBtn" class="logout-link" type="button" hidden>Password</button>
         <a id="logoutLink" class="logout-link" href="/logout" hidden>Log out</a>
       </div>
     </header>
@@ -163,6 +164,18 @@
 </aside>
 
 <div id="modal" class="modal" hidden><div class="modal-box dialog-box" id="modalBox"></div></div>
+<div id="passModal" class="modal" hidden>
+  <form class="modal-box" id="passForm" autocomplete="off">
+    <button id="passClose" class="close" type="button" aria-label="Close">×</button>
+    <h2>Change password</h2>
+    <p class="muted">At least 6 characters. Other signed-in windows will need the new one.</p>
+    <label class="field">Current password<input id="passCurrent" type="password" autocomplete="current-password" required></label>
+    <label class="field">New password<input id="passNext" type="password" autocomplete="new-password" minlength="6" required></label>
+    <label class="field">Confirm<input id="passConfirm" type="password" autocomplete="new-password" minlength="6" required></label>
+    <p id="passMsg" class="msg" hidden></p>
+    <button class="btn" type="submit">Save</button>
+  </form>
+</div>
 <div id="toast" class="toast" hidden></div>
 
 <script src="js/class-pool.js"></script>

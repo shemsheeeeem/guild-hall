@@ -28,6 +28,7 @@ const LIMITS_FILE = path.join(DATA, 'limits.json');
 const USAGE_FILE = path.join(DATA, 'usage.json');
 const UPLOADS = path.join(DATA, 'quest-uploads');
 const SESSIONS_FILE = path.join(DATA, 'sessions.json');
+const AUTH_FILE = path.join(DATA, 'auth.json');
 
 // Grok Bot webhook. The sender key is read from the environment at start-up only;
 // it is never written to disk, sent to the browser, or logged.
@@ -35,10 +36,10 @@ const WEBHOOK_URL = process.env.GUILD_HALL_WEBHOOK_URL || '';
 const WEBHOOK_KEY = process.env.GUILD_HALL_WEBHOOK_KEY || '';
 // GUILD_HALL_WEBHOOK_DRYRUN=1 (testing only): never touches the network; the payload is appended to data/webhook-dryrun.log instead.
 const WEBHOOK_DRYRUN = process.env.GUILD_HALL_WEBHOOK_DRYRUN === '1';
-// Optional gate for a public HTTPS tunnel. Empty means the hall stays open, as before.
-// The value is never written to disk, sent to the browser, or logged.
-const HALL_PASSWORD = process.env.GUILD_HALL_PASSWORD || '';
-const AUTH_ON = HALL_PASSWORD.length > 0;
+// Optional gate for a public HTTPS tunnel. Empty env and no data/auth.json means the hall stays open.
+// The password is never written in plaintext, sent to the browser, or logged. data/auth.json holds a scrypt hash.
+let AUTH_ON = false;
+let authRecord = null;
 async function postWebhook(body) {
   if (WEBHOOK_DRYRUN) { fs.appendFileSync(DRYRUN_LOG, JSON.stringify(body) + '\n'); return { ok: true, status: 200, dryRun: true }; }
   if (!WEBHOOK_URL || !WEBHOOK_KEY) return { ok: false, error: 'webhook key not configured' };
@@ -117,6 +118,7 @@ const MIME = {
 };
 
 fs.mkdirSync(DATA, { recursive: true });
+loadAuth();
 fs.mkdirSync(RESULTS, { recursive: true });
 fs.mkdirSync(MEMORY, { recursive: true });
 fs.mkdirSync(ADVENTURER_MEMORY, { recursive: true });
@@ -1683,7 +1685,7 @@ async function handleLogin(req, res, url) {
   const ip = Auth.clientIp(req);
   const now = Date.now();
   if (loginThrottle.limited(ip, now)) return send(res, 429, loginPage('Too many tries. Wait 15 minutes.', next), 'text/html; charset=utf-8');
-  if (!Auth.passwordsMatch(password, HALL_PASSWORD)) {
+  if (!Auth.verifyPassword(password, authRecord)) {
     loginThrottle.fail(ip, now);
     return send(res, 401, loginPage('That password is not right.', next), 'text/html; charset=utf-8');
   }
@@ -1692,6 +1694,48 @@ async function handleLogin(req, res, url) {
   saveSessions();
   res.writeHead(303, { Location: Auth.safeNext(next), 'Set-Cookie': Auth.sessionCookie(token, Auth.cookieSecure(req)), 'Cache-Control': 'no-store' });
   res.end();
+}
+function saveAuth(record) {
+  const tmp = AUTH_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ salt: record.salt, hash: record.hash, n: record.n, r: record.r, p: record.p, keylen: record.keylen }), { mode: 0o600 });
+  fs.renameSync(tmp, AUTH_FILE);
+}
+function loadAuth() {
+  let stored = null;
+  try {
+    const j = JSON.parse(fs.readFileSync(AUTH_FILE, 'utf8'));
+    if (j && typeof j.salt === 'string' && typeof j.hash === 'string' && /^[a-f0-9]+$/i.test(j.salt) && /^[a-f0-9]+$/i.test(j.hash)) stored = j;
+  } catch { stored = null; }
+  if (stored) { authRecord = stored; AUTH_ON = true; return; }
+  const envPw = process.env.GUILD_HALL_PASSWORD || '';
+  if (!envPw) { authRecord = null; AUTH_ON = false; return; }
+  authRecord = Auth.hashPassword(envPw);
+  saveAuth(authRecord);
+  AUTH_ON = true;
+}
+async function handlePassword(req, res) {
+  if (!AUTH_ON) return send(res, 404, { ok: false, error: 'Login is not enabled.' });
+  if (!hasSession(req)) return send(res, 401, { ok: false, error: 'Login required' });
+  let payload;
+  try { payload = JSON.parse(await readBody(req)); } catch { return send(res, 400, { ok: false, error: 'Invalid JSON' }); }
+  const current = payload && payload.current != null ? String(payload.current) : '';
+  const next = payload && payload.next != null ? String(payload.next) : '';
+  const confirm = payload && payload.confirm != null ? String(payload.confirm) : '';
+  const ip = Auth.clientIp(req);
+  const now = Date.now();
+  if (loginThrottle.limited(ip, now)) return send(res, 429, { ok: false, error: 'Too many tries. Wait 15 minutes.' });
+  if (!Auth.verifyPassword(current, authRecord)) {
+    loginThrottle.fail(ip, now);
+    return send(res, 401, { ok: false, error: 'That password is not right.' });
+  }
+  if (next.length < Auth.MIN_NEW_PASSWORD) return send(res, 400, { ok: false, error: 'New password must be at least 6 characters.' });
+  if (next !== confirm) return send(res, 400, { ok: false, error: 'The new passwords do not match.' });
+  authRecord = Auth.hashPassword(next);
+  saveAuth(authRecord);
+  const keep = Auth.readCookie(req, Auth.SESSION_COOKIE);
+  for (const token of [...sessions.keys()]) if (token !== keep) sessions.delete(token);
+  saveSessions();
+  return send(res, 200, { ok: true });
 }
 function handleLogout(req, res) {
   const token = Auth.readCookie(req, Auth.SESSION_COOKIE);
@@ -1713,6 +1757,7 @@ const server = http.createServer(async (req, res) => {
       }
       return send(res, 401, { ok: false, error: 'Login required' });
     }
+    if (url.pathname === '/api/password' && req.method === 'POST') return await handlePassword(req, res);
     if (url.pathname === '/api/state' && req.method === 'GET') {
       const body = readState();
       if (AUTH_ON) body.authRequired = true;

@@ -98,6 +98,12 @@ describe('auth helpers', () => {
     assert.equal(Urls.hallProbeOk(302, 'https://hall.example/elsewhere'), false);
     assert.equal(Urls.hallProbeOk(500), false);
     assert.equal(Urls.hallProbeOk(404), false);
+    const rec = Auth.hashPassword('Sword1');
+    assert.equal(Auth.verifyPassword('Sword1', rec), true);
+    assert.equal(Auth.verifyPassword('sword1', rec), false);
+    assert.equal(JSON.stringify(rec).includes('Sword1'), false);
+    assert.equal(Auth.MIN_NEW_PASSWORD, 6);
+    assert.equal(Auth.verifyPassword('hey', Auth.hashPassword('hey')), true);
   });
 });
 
@@ -227,5 +233,110 @@ describe('password on', { concurrency: 1 }, () => {
       headers: { 'x-forwarded-for': '203.0.113.61', 'Content-Type': 'application/x-www-form-urlencoded' },
     });
     assert.equal(other.status, 303);
+  });
+});
+
+function sessionToken(res) {
+  const raw = [].concat(res.headers['set-cookie'] || []).join(';');
+  const m = /gh_session=([a-f0-9]{64})/.exec(raw);
+  return m ? m[1] : '';
+}
+
+describe('change password', { concurrency: 1 }, () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-auth-change-'));
+  const current = 'Sword1';
+  const next = 'Shield';
+  let hall, port;
+  after(() => { if (hall) hall.kill('SIGTERM'); fs.rmSync(dataDir, { recursive: true, force: true }); });
+
+  test('a short env password is hashed, the file wins later, and a change drops other sessions', async () => {
+    let started = startHall(dataDir, { GUILD_HALL_PASSWORD: current });
+    hall = started.hall; port = started.port;
+    await started.ready;
+    assert.equal(started.logs().includes(current), false);
+    const stored = JSON.parse(fs.readFileSync(path.join(dataDir, 'auth.json'), 'utf8'));
+    assert.equal(JSON.stringify(stored).includes(current), false);
+    assert.ok(stored.salt && stored.hash);
+    const tinyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-auth-tiny-'));
+    const tiny = startHall(tinyDir, { GUILD_HALL_PASSWORD: 'hey' });
+    await tiny.ready;
+    const tinyLogin = await req(tiny.port, 'POST', '/login', {
+      raw: 'password=hey',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+    assert.equal(tinyLogin.status, 303);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(tinyDir, 'auth.json'), 'utf8')).hash.length > 16, true);
+    assert.equal(fs.readFileSync(path.join(tinyDir, 'auth.json'), 'utf8').includes('hey'), false);
+    tiny.hall.kill('SIGTERM');
+    fs.rmSync(tinyDir, { recursive: true, force: true });
+
+    const first = await req(port, 'POST', '/login', {
+      raw: 'password=' + encodeURIComponent(current),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+    const second = await req(port, 'POST', '/login', {
+      raw: 'password=' + encodeURIComponent(current),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    });
+    const tokenA = sessionToken(first);
+    const tokenB = sessionToken(second);
+    assert.ok(tokenA && tokenB && tokenA !== tokenB);
+    const remote = { 'x-forwarded-for': '203.0.113.80' };
+    const bare = await req(port, 'POST', '/api/password', {
+      body: { current, next, confirm: next },
+      headers: remote,
+    });
+    assert.equal(bare.status, 401);
+    const localBare = await req(port, 'POST', '/api/password', { body: { current, next, confirm: next } });
+    assert.equal(localBare.status, 401);
+    const wrong = await req(port, 'POST', '/api/password', {
+      body: { current: 'nope', next, confirm: next },
+      headers: { cookie: 'gh_session=' + tokenA, 'x-forwarded-for': '203.0.113.81' },
+    });
+    assert.equal(wrong.status, 401);
+    const short = await req(port, 'POST', '/api/password', {
+      body: { current, next: 'short', confirm: 'short' },
+      headers: { cookie: 'gh_session=' + tokenA },
+    });
+    assert.equal(short.status, 400);
+    const changed = await req(port, 'POST', '/api/password', {
+      body: { current, next, confirm: next },
+      headers: { cookie: 'gh_session=' + tokenA },
+    });
+    assert.equal(changed.status, 200);
+    assert.equal(changed.json.ok, true);
+    assert.equal(fs.readFileSync(path.join(dataDir, 'auth.json'), 'utf8').includes(next), false);
+    const still = await req(port, 'GET', '/api/state', { headers: { ...remote, cookie: 'gh_session=' + tokenA } });
+    assert.equal(still.status, 200);
+    const dropped = await req(port, 'GET', '/api/state', { headers: { ...remote, cookie: 'gh_session=' + tokenB } });
+    assert.equal(dropped.status, 401);
+    const oldLogin = await req(port, 'POST', '/login', {
+      raw: 'password=' + encodeURIComponent(current),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '203.0.113.82' },
+    });
+    assert.equal(oldLogin.status, 401);
+    const newLogin = await req(port, 'POST', '/login', {
+      raw: 'password=' + encodeURIComponent(next),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '203.0.113.83' },
+    });
+    assert.equal(newLogin.status, 303);
+
+    const exited = new Promise((resolve) => hall.once('exit', resolve));
+    hall.kill('SIGTERM');
+    await exited;
+    started = startHall(dataDir, { GUILD_HALL_PASSWORD: 'zzzzzz' });
+    hall = started.hall; port = started.port;
+    await started.ready;
+    assert.equal(started.logs().includes('zzzzzz'), false);
+    const overridden = await req(port, 'POST', '/login', {
+      raw: 'password=zzzzzz',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '203.0.113.84' },
+    });
+    assert.equal(overridden.status, 401);
+    const kept = await req(port, 'POST', '/login', {
+      raw: 'password=' + encodeURIComponent(next),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'x-forwarded-for': '203.0.113.85' },
+    });
+    assert.equal(kept.status, 303);
   });
 });
